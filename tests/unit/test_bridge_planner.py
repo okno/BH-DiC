@@ -13,6 +13,7 @@ from bh_dic.bridge.contracts import (
 )
 from bh_dic.bridge.model_output import (
     BridgeModelOutput,
+    PlanningDecisionBridgeOutput,
     PublicHrBridgeOutput,
     output_model_for_task,
 )
@@ -20,7 +21,6 @@ from bh_dic.bridge.planner import BridgePlanningRouter
 from bh_dic.bridge.public_hr import BridgePublicHrResponder
 from bh_dic.openai.client import IntentProviderError
 from bh_dic.openai.schemas import ProviderTokenUsage
-from bh_dic.query.decision import PlanningDecision
 
 REQUEST_ID = UUID("00000000-0000-4000-8000-000000000002")
 
@@ -29,7 +29,10 @@ def test_bridge_selects_one_task_specific_output_schema() -> None:
     planning = BoundedJsonObject.model_validate({"task": "hr_planning"})
     public = BoundedJsonObject.model_validate({"task": "public_hr_response"})
 
-    assert output_model_for_task(BridgeModelOutput, planning) is PlanningDecision
+    assert output_model_for_task(BridgeModelOutput, planning) is PlanningDecisionBridgeOutput
+    planning_schema = PlanningDecisionBridgeOutput.model_json_schema()
+    assert planning_schema["type"] == "object"
+    assert "oneOf" not in str(planning_schema)
     assert output_model_for_task(BridgeModelOutput, public) is PublicHrBridgeOutput
     with pytest.raises(ValueError, match="unsupported task"):
         output_model_for_task(

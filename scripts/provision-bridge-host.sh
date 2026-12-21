@@ -70,7 +70,9 @@ require_command useradd
 
 source_dir="$(realpath -e -- "${source_dir}")"
 python_runtime="$(realpath -e -- "${python_runtime}")"
-[[ -d "${source_dir}/.git" ]] || die "source directory is not a Git checkout"
+[[ -e "${source_dir}/.git" ]] || die "source directory is not a Git checkout"
+[[ "$(git -c safe.directory="${source_dir}" -C "${source_dir}" rev-parse --is-inside-work-tree)" == "true" ]] \
+  || die "source directory is not a Git worktree"
 [[ -f "${source_dir}/pyproject.toml" ]] || die "source project is missing pyproject.toml"
 [[ -f "${source_dir}/requirements.lock" ]] || die "source project is missing requirements.lock"
 [[ -f "${source_dir}/infrastructure/systemd/bh-dic-planner-bridge.service.example" ]] \

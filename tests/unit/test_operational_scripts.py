@@ -225,6 +225,7 @@ def test_bridge_host_provisioning_is_exact_and_never_starts_services() -> None:
     assert '[[ "$(effective_user_id)" == "0" ]]' in script
     assert "--expected-commit must be a full SHA" in script
     assert "source checkout must be clean" in script
+    assert "rev-parse --is-inside-work-tree" in script
     assert 'readonly INSTALL_ROOT="/opt/bh-dic-bridge"' in script
     assert 'readonly CONFIG_ROOT="/etc/bh-dic-bridge"' in script
     assert 'readonly STATE_ROOT="/var/lib/bh-dic-bridge"' in script

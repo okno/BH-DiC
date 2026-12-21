@@ -15,9 +15,7 @@ The input is a JSON object whose task is either `hr_planning` or `public_hr_resp
 
 For `hr_planning`:
 - select only Function IDs listed in `functions`;
-- prefer `single_intent` for one operation, especially every employee-specific operation;
-- use `read_plan` only when two or more listed read functions are genuinely required;
-- a read plan may contain at most one opaque target named `EMPLOYEE_TARGET_1`;
+- return `single_intent` with exactly one listed Function ID for an operational request;
 - never create URLs, selectors, commands, credentials, names, IDs, or write parameter values;
 - do not request a name merely because it was replaced by `[TERM_REDACTED]`: the local resolver
   will recover an unambiguous roster identity after planning;

@@ -29,13 +29,13 @@ from bh_dic.bridge.errors import (
     CodexAuthenticationRequiredError,
     CodexRuntimeSecurityError,
 )
-from bh_dic.bridge.model_output import output_model_for_task
+from bh_dic.bridge.model_output import normalized_output_payload, output_model_for_task
 from bh_dic.openai.schemas import ProviderTokenUsage
 
 _MAX_PROMPT_CHARACTERS = 48_000
 _LOGIN_STATUS_TIMEOUT_SECONDS = 10.0
 _ISOLATED_HOME = "/nonexistent"
-_SAFE_ITEM_TYPES = frozenset({"agentMessage", "reasoning"})
+_SAFE_ITEM_TYPES = frozenset({"agentMessage", "reasoning", "userMessage"})
 _DISABLED_CODEX_FEATURES = (
     "apps",
     "browser_use",
@@ -59,6 +59,7 @@ _DISABLED_CODEX_FEATURES = (
 class CodexTurnResult(Protocol):
     final_response: str | None
     items: list[object]
+    status: object
     usage: object | None
 
 
@@ -376,14 +377,17 @@ class CodexPlannerBackend:
             raise BackendUnavailableError("Codex App Server request failed") from None
 
         item_types = {_item_type(item) for item in result.items}
+        status = getattr(result.status, "value", result.status)
+        if status != "completed":
+            raise BackendOutputError("Codex planner turn did not complete")
         if None in item_types or not item_types.issubset(_SAFE_ITEM_TYPES):
             raise BackendOutputError("Codex planner attempted an unsupported operation")
         if result.final_response is None or len(result.final_response) > 65_536:
             raise BackendOutputError("Codex planner produced no bounded structured output")
         try:
             decision = output_model.model_validate_json(result.final_response)
-            payload = BoundedJsonObject.model_validate(decision.model_dump(mode="json"))
-        except ValidationError:
+            payload = normalized_output_payload(decision, request.payload)
+        except (ValidationError, ValueError):
             raise BackendOutputError("Codex planner returned an invalid decision") from None
         return BackendResult(
             payload=payload,

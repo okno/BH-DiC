@@ -31,9 +31,26 @@ def _decision() -> dict[str, object]:
     }
 
 
+def _provider_decision() -> dict[str, object]:
+    return {
+        "kind": "unsupported",
+        "function_id": None,
+        "confidence": None,
+        "question": None,
+        "code": "outside_catalog",
+        "reason": "La funzione non appartiene al catalogo autorizzato.",
+    }
+
+
 class _Thread:
-    def __init__(self, *, item_type: str = "agentMessage") -> None:
+    def __init__(
+        self,
+        *,
+        item_type: str = "agentMessage",
+        status: str = "completed",
+    ) -> None:
         self.item_type = item_type
+        self.status = status
         self.calls: list[tuple[str, dict[str, object]]] = []
 
     async def run(self, input: str, **kwargs: object) -> object:
@@ -42,8 +59,12 @@ class _Thread:
             last=SimpleNamespace(input_tokens=25, output_tokens=7, total_tokens=32)
         )
         return SimpleNamespace(
-            final_response=json.dumps(_decision()),
-            items=[SimpleNamespace(type=self.item_type)],
+            final_response=json.dumps(_provider_decision()),
+            items=[
+                SimpleNamespace(type="userMessage"),
+                SimpleNamespace(type=self.item_type),
+            ],
+            status=SimpleNamespace(value=self.status),
             usage=usage,
         )
 
@@ -140,6 +161,16 @@ async def test_codex_backend_uses_app_server_ephemeral_deny_all_and_clean_enviro
     assert run_kwargs["approval_mode"] is ApprovalMode.deny_all
     assert run_kwargs["sandbox"] is Sandbox.read_only
     assert isinstance(run_kwargs["output_schema"], dict)
+    assert run_kwargs["output_schema"]["type"] == "object"
+    assert set(run_kwargs["output_schema"]["required"]) == {
+        "kind",
+        "function_id",
+        "confidence",
+        "question",
+        "code",
+        "reason",
+    }
+    assert "oneOf" not in json.dumps(run_kwargs["output_schema"])
     assert "public_hr_response" not in json.dumps(run_kwargs["output_schema"])
 
 
@@ -148,6 +179,14 @@ async def test_codex_backend_fails_closed_if_any_tool_item_completed(tmp_path: P
     backend = _backend(tmp_path, _Factory(_Thread(item_type="commandExecution")))
 
     with pytest.raises(BackendOutputError, match="unsupported operation"):
+        await backend.plan(_request())
+
+
+@pytest.mark.asyncio
+async def test_codex_backend_requires_completed_terminal_status(tmp_path: Path) -> None:
+    backend = _backend(tmp_path, _Factory(_Thread(status="interrupted")))
+
+    with pytest.raises(BackendOutputError, match="did not complete"):
         await backend.plan(_request())
 
 

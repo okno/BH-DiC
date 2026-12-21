@@ -17,9 +17,9 @@ from pydantic import (
     field_validator,
 )
 
-from bh_dic.bridge.contracts import BackendResult, BoundedJsonObject, BridgeRequest
+from bh_dic.bridge.contracts import BackendResult, BridgeRequest
 from bh_dic.bridge.errors import BackendOutputError, BackendUnavailableError
-from bh_dic.bridge.model_output import output_model_for_task
+from bh_dic.bridge.model_output import normalized_output_payload, output_model_for_task
 from bh_dic.openai.schemas import ProviderTokenUsage
 
 
@@ -211,8 +211,8 @@ class _OpenAICompatiblePlannerBackend:
         response = await self._transport.complete(transport_request)
         try:
             decision = output_model.model_validate_json(response.content)
-            payload = BoundedJsonObject.model_validate(decision.model_dump(mode="json"))
-        except ValidationError:
+            payload = normalized_output_payload(decision, request.payload)
+        except (ValidationError, ValueError):
             raise BackendOutputError("local planner returned an invalid decision") from None
         return BackendResult(
             payload=payload,
