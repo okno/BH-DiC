@@ -575,6 +575,22 @@ async def test_restored_session_is_probed_from_about_blank_and_attested() -> Non
 
 
 @pytest.mark.asyncio
+async def test_restored_session_accepts_current_bootstrap_tenant_response() -> None:
+    class BootstrapTenantResponse(FakeResponse):
+        url = f"{DIC_ORIGIN}/backend_apiV2/bootstrap"
+
+        async def body(self) -> bytes:
+            return b'{"data":{"company":{"company":{"id":' + EXPECTED_TENANT.encode() + b"}}}}"
+
+    page = AuthFlowPage(authenticated=True, response=BootstrapTenantResponse())
+
+    result = await authenticator(page).status()
+
+    assert result.state is SessionState.AUTHENTICATED
+    assert page.handlers == []
+
+
+@pytest.mark.asyncio
 async def test_restored_session_does_not_depend_on_legacy_dom_marker() -> None:
     page = AuthFlowPage(authenticated=True)
     page.marker = FlowLocator(present=lambda: False)

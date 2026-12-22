@@ -11,7 +11,9 @@ from urllib.parse import urlsplit
 from bh_dic.dic.errors import DicAuthorizationError
 
 TENANT_ENDPOINT_ORIGIN = "https://secure.dipendentincloud.it"
-TENANT_ENDPOINT_PATH = "/backend_apiV2/company/info"
+TENANT_BOOTSTRAP_ENDPOINT_PATH = "/backend_apiV2/bootstrap"
+TENANT_LEGACY_ENDPOINT_PATH = "/backend_apiV2/company/info"
+TENANT_ENDPOINT_PATHS = frozenset({TENANT_BOOTSTRAP_ENDPOINT_PATH, TENANT_LEGACY_ENDPOINT_PATH})
 MAX_TENANT_RESPONSE_BYTES = 64 * 1024
 
 
@@ -62,9 +64,9 @@ def _reject_constant(_value: str) -> object:
     raise InvalidJsonConstantError("non-standard JSON constant")
 
 
-def _is_company_info_candidate(response: ResponseLike) -> bool:
+def _is_tenant_attestation_candidate(response: ResponseLike) -> bool:
     try:
-        return urlsplit(response.url).path == TENANT_ENDPOINT_PATH
+        return urlsplit(response.url).path in TENANT_ENDPOINT_PATHS
     except (TypeError, ValueError):
         return False
 
@@ -93,7 +95,12 @@ async def attest_tenant_response(
         )
     except (TypeError, ValueError):
         raise _authorization_failure("invalid endpoint metadata") from None
-    if not exact_origin or parsed.path != TENANT_ENDPOINT_PATH or parsed.query or parsed.fragment:
+    if (
+        not exact_origin
+        or parsed.path not in TENANT_ENDPOINT_PATHS
+        or parsed.query
+        or parsed.fragment
+    ):
         raise _authorization_failure("unexpected endpoint metadata")
     try:
         method = response.request.method
@@ -149,6 +156,10 @@ async def attest_tenant_response(
         company = data["company"]
         if not isinstance(company, dict):
             raise TypeError
+        if parsed.path == TENANT_BOOTSTRAP_ENDPOINT_PATH:
+            company = company["company"]
+            if not isinstance(company, dict):
+                raise TypeError
         observed_id = company["id"]
     except (KeyError, TypeError):
         raise _authorization_failure("required tenant field unavailable") from None
@@ -167,7 +178,7 @@ class TenantResponseCapture:
         self._closed = False
 
     def _on_response(self, response: ResponseLike) -> None:
-        if not self._closed and self._queue.empty() and _is_company_info_candidate(response):
+        if not self._closed and self._queue.empty() and _is_tenant_attestation_candidate(response):
             self._queue.put_nowait(response)
 
     def __enter__(self) -> TenantResponseCapture:

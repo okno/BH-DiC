@@ -15,7 +15,8 @@ from bh_dic.dic.tenant_attestation import (
 from bh_dic.logging import JsonFormatter
 
 EXPECTED_TENANT = "123456789"
-ENDPOINT = "https://secure.dipendentincloud.it/backend_apiV2/company/info"
+ENDPOINT = "https://secure.dipendentincloud.it/backend_apiV2/bootstrap"
+LEGACY_ENDPOINT = "https://secure.dipendentincloud.it/backend_apiV2/company/info"
 
 
 class Request:
@@ -26,7 +27,7 @@ class Request:
 class Response:
     def __init__(
         self,
-        body: bytes = b'{"data":{"company":{"id":123456789}}}',
+        body: bytes = b'{"data":{"company":{"company":{"id":123456789}}}}',
         *,
         url: str = ENDPOINT,
         method: str = "GET",
@@ -55,9 +56,22 @@ class Response:
 
 
 @pytest.mark.asyncio
-async def test_attestation_reads_only_direct_company_id() -> None:
+async def test_attestation_reads_only_current_bootstrap_company_id() -> None:
     response = Response(
-        b'{"data":{"company":{"id":123456789,"display":"synthetic"}},"other":{"id":999999999}}'
+        b'{"data":{"company":{"company":{"id":123456789,"display":"synthetic"}}},'
+        b'"other":{"id":999999999}}'
+    )
+
+    await attest_tenant_response(response, EXPECTED_TENANT)
+
+    assert response.body_reads == 1
+
+
+@pytest.mark.asyncio
+async def test_attestation_keeps_legacy_company_info_compatibility() -> None:
+    response = Response(
+        b'{"data":{"company":{"id":123456789}}}',
+        url=LEGACY_ENDPOINT,
     )
 
     await attest_tenant_response(response, EXPECTED_TENANT)
@@ -89,11 +103,12 @@ async def test_attestation_rejects_wrong_response_metadata(
     [
         b'{"company":{"id":123456789}}',
         b'{"data":{"companyId":123456789}}',
-        b'{"data":{"company":{"id":"123456789"}}}',
-        b'{"data":{"company":{"id":true}}}',
-        b'{"data":{"company":{"id":0}}}',
-        b'{"data":{"company":{"id":-1}}}',
-        b'{"data":{"company":[{"id":123456789}]}}',
+        b'{"data":{"company":{"company":{"id":"123456789"}}}}',
+        b'{"data":{"company":{"company":{"id":true}}}}',
+        b'{"data":{"company":{"company":{"id":0}}}}',
+        b'{"data":{"company":{"company":{"id":-1}}}}',
+        b'{"data":{"company":{"company":[{"id":123456789}]}}}',
+        b'{"data":{"company":{"id":123456789}}}',
     ],
 )
 async def test_attestation_rejects_missing_or_wrongly_typed_direct_field(body: bytes) -> None:
@@ -107,7 +122,7 @@ async def test_attestation_rejects_tenant_mismatch_without_disclosing_value() ->
 
     with pytest.raises(DicAuthorizationError) as caught:
         await attest_tenant_response(
-            Response(b'{"data":{"company":{"id":' + secret_observed.encode() + b"}}}"),
+            Response(b'{"data":{"company":{"company":{"id":' + secret_observed.encode() + b"}}}}"),
             EXPECTED_TENANT,
         )
 
@@ -119,9 +134,9 @@ async def test_attestation_rejects_tenant_mismatch_without_disclosing_value() ->
 async def test_attestation_rejects_duplicate_keys_without_disclosing_body() -> None:
     sensitive_marker = "private-marker"
     response = Response(
-        b'{"data":{"company":{"id":123456789,"id":123456789},'
+        b'{"data":{"company":{"company":{"id":123456789,"id":123456789},'
         + f'"note":"{sensitive_marker}"'.encode()
-        + b"}}"
+        + b"}}}"
     )
 
     with pytest.raises(DicAuthorizationError) as caught:
@@ -134,7 +149,9 @@ async def test_attestation_rejects_duplicate_keys_without_disclosing_body() -> N
 @pytest.mark.asyncio
 @pytest.mark.parametrize("constant", [b"NaN", b"Infinity", b"-Infinity"])
 async def test_attestation_rejects_non_rfc_json_constants_anywhere(constant: bytes) -> None:
-    response = Response(b'{"data":{"company":{"id":123456789}},"syntheticExtra":' + constant + b"}")
+    response = Response(
+        b'{"data":{"company":{"company":{"id":123456789}}},"syntheticExtra":' + constant + b"}"
+    )
 
     with pytest.raises(DicAuthorizationError, match="invalid response document"):
         await attest_tenant_response(response, EXPECTED_TENANT)
