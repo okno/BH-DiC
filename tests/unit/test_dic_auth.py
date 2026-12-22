@@ -575,41 +575,24 @@ async def test_restored_session_is_probed_from_about_blank_and_attested() -> Non
 
 
 @pytest.mark.asyncio
-async def test_restored_session_waits_for_hydrated_authenticated_marker() -> None:
+async def test_restored_session_does_not_depend_on_legacy_dom_marker() -> None:
     page = AuthFlowPage(authenticated=True)
-    page.marker = DelayedLocator(
-        missing_counts=2,
-        present=lambda: page.url == f"{DIC_ORIGIN}/it/app/employees/list",
-    )
+    page.marker = FlowLocator(present=lambda: False)
 
-    result = await authenticator(
-        page,
-        monotonic=lambda: 0.0,
-        sleeper=_no_sleep,
-    ).status()
+    result = await authenticator(page).status()
 
     assert result.state is SessionState.AUTHENTICATED
-    assert page.marker.missing_counts == 0
     assert page.handlers == []
 
 
 @pytest.mark.asyncio
-async def test_restored_session_marker_hydration_timeout_fails_closed() -> None:
+async def test_restored_session_still_requires_tenant_attestation() -> None:
     page = AuthFlowPage(authenticated=True)
-    page.marker = FlowLocator(present=lambda: False)
-    clock = ManualMonotonic()
+    page.response.status = 401
 
-    async def expire_probe(_delay: float) -> None:
-        clock.value = 15.0
+    with pytest.raises(DicAuthorizationError, match="attestation failed"):
+        await authenticator(page).status()
 
-    with pytest.raises(DicAuthUiChangedError) as caught:
-        await authenticator(
-            page,
-            monotonic=clock,
-            sleeper=expire_probe,
-        ).status()
-
-    assert caught.value.stage is DicAuthStage.SESSION_PROBE
     assert page.handlers == []
 
 
@@ -1639,20 +1622,18 @@ async def test_post_submit_callback_variants_fail_closed(callback_url: str) -> N
 
 
 @pytest.mark.asyncio
-async def test_session_probe_route_change_during_marker_hydration_fails_closed() -> None:
+async def test_session_probe_route_change_after_tenant_attestation_fails_closed() -> None:
     page = AuthFlowPage(authenticated=True)
-    page.marker = DelayedLocator(
-        missing_counts=1,
-        present=lambda: True,
-        on_missing=lambda: page._set_url(f"{DIC_ORIGIN}/it/app/unexpected"),
-    )
+
+    class RedirectingTenantResponse(FakeResponse):
+        async def body(self) -> bytes:
+            page._set_url(f"{DIC_ORIGIN}/it/app/unexpected")
+            return await super().body()
+
+    page.response = RedirectingTenantResponse()
 
     with pytest.raises(DicAuthenticationError, match="unexpected route"):
-        await authenticator(
-            page,
-            monotonic=lambda: 0.0,
-            sleeper=_no_sleep,
-        ).status()
+        await authenticator(page).status()
 
     assert page.handlers == []
 

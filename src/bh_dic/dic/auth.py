@@ -362,31 +362,6 @@ class PlaywrightAuthenticator:
             raise DicAuthenticationError("DIC session probe reached an unexpected route")
         return True
 
-    async def _wait_for_authenticated_marker(self, *, deadline: float) -> bool:
-        stage = DicAuthStage.SESSION_PROBE
-        while True:
-            self._raise_if_deadline_reached(deadline, stage)
-            if not self._session_probe_is_on_target_route():
-                return False
-            try:
-                marker = await self._candidate_visible(
-                    "auth.authenticated",
-                    stage,
-                    deadline=deadline,
-                    allow_multiple=True,
-                )
-            except _AuthProbePending:
-                marker = None
-            if marker is not None:
-                self._raise_if_deadline_reached(deadline, stage)
-                if not self._session_probe_is_on_target_route():
-                    return False
-                return True
-            remaining = deadline - self._monotonic()
-            if remaining <= 0:
-                raise DicAuthUiChangedError(stage)
-            await self._sleep(min(_AUTH_POLL_SECONDS, remaining))
-
     async def _probe_authenticated_session(self) -> bool:
         if self.expected_tenant_id is None:
             raise DicConfigurationError("expected DIC tenant is not configured")
@@ -423,7 +398,14 @@ class PlaywrightAuthenticator:
             except Exception:
                 raise DicAuthenticationError("DIC session probe navigation failed") from None
 
-            if not await self._wait_for_authenticated_marker(deadline=probe_deadline):
+            # The authenticated application shell is a web component SPA and its
+            # DOM marker is not an authentication boundary.  DiC can rename or
+            # replace that component independently of the fixed route and the
+            # first-party tenant response.  Requiring the legacy marker caused a
+            # valid login to time out after the UI changed.  The exact route plus
+            # the independently validated company-info response remain the two
+            # fail-closed boundaries for this probe.
+            if not self._session_probe_is_on_target_route():
                 return False
             remaining = probe_deadline - self._monotonic()
             if remaining <= 0:
@@ -438,6 +420,8 @@ class PlaywrightAuthenticator:
                 )
             except TimeoutError:
                 raise DicAuthenticationError("DIC session probe timed out") from None
+            if not self._session_probe_is_on_target_route():
+                return False
         return True
 
     async def _candidate_visible(
