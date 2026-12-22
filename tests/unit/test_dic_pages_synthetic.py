@@ -636,6 +636,20 @@ def test_employee_list_uses_only_the_live_observed_stable_controls() -> None:
         ]
 
 
+def test_summary_supports_legacy_form_and_current_read_only_table() -> None:
+    expected = {
+        "summary.profile_items": [
+            "dic-employee-summary-profile-form dic-form-builder-item",
+            "dic-employee-summary-profile-view tr",
+        ],
+        "summary.profile_label": ["label", "td:first-child"],
+        "summary.profile_control": ["input, textarea", "td:nth-child(2)"],
+    }
+
+    for key, selectors in expected.items():
+        assert [candidate.value for candidate in DEFAULT_SELECTORS.candidates(key)] == selectors
+
+
 @pytest.mark.asyncio
 async def test_employee_list_reads_passive_redacted_response_and_paginates() -> None:
     page = EmployeeApiSyntheticPage()

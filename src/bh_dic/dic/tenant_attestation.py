@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol, cast
 from urllib.parse import urlsplit
 
@@ -15,6 +16,48 @@ TENANT_BOOTSTRAP_ENDPOINT_PATH = "/backend_apiV2/bootstrap"
 TENANT_LEGACY_ENDPOINT_PATH = "/backend_apiV2/company/info"
 TENANT_ENDPOINT_PATHS = frozenset({TENANT_BOOTSTRAP_ENDPOINT_PATH, TENANT_LEGACY_ENDPOINT_PATH})
 MAX_TENANT_RESPONSE_BYTES = 64 * 1024
+_ACTIVE_TENANT_ATTESTATION_SCRIPT = r"""
+async ({endpoint, maxBodyBytes}) => {
+  try {
+    const response = await fetch(endpoint, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      headers: {Accept: "application/json"},
+    });
+    const contentType = response.headers.get("content-type");
+    const contentLength = response.headers.get("content-length");
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > maxBodyBytes) {
+      return {
+        url: response.url,
+        status: response.status,
+        contentType,
+        contentLength,
+        body: null,
+        oversize: true,
+      };
+    }
+    let body;
+    try {
+      body = new TextDecoder("utf-8", {fatal: true}).decode(buffer);
+    } catch (_error) {
+      return null;
+    }
+    return {
+      url: response.url,
+      status: response.status,
+      contentType,
+      contentLength,
+      body,
+      oversize: false,
+    };
+  } catch (_error) {
+    return null;
+  }
+}
+"""
 
 
 class RequestLike(Protocol):
@@ -41,6 +84,34 @@ class ResponseEventSource(Protocol):
     def on(self, event: str, handler: Callable[[ResponseLike], None]) -> None: ...
 
     def remove_listener(self, event: str, handler: Callable[[ResponseLike], None]) -> None: ...
+
+
+class TenantProbePage(Protocol):
+    async def evaluate(self, expression: str, argument: object = None) -> object: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _ProbeRequest:
+    method: str = "GET"
+
+
+@dataclass(frozen=True, slots=True)
+class _ProbeResponse:
+    url: str
+    status: int
+    content_type: str | None
+    content_length: str | None
+    raw_body: bytes
+    request: _ProbeRequest = _ProbeRequest()
+
+    async def body(self) -> bytes:
+        return self.raw_body
+
+    async def header_value(self, name: str) -> str | None:
+        return {
+            "content-type": self.content_type,
+            "content-length": self.content_length,
+        }.get(name.casefold())
 
 
 class DuplicateJsonKeyError(ValueError):
@@ -178,6 +249,73 @@ async def attest_tenant_response(
         raise _authorization_failure("tenant field has an invalid type")
     if str(observed_id) != expected_tenant_id:
         raise _authorization_failure("tenant does not match configuration")
+
+
+async def attest_tenant_via_page(
+    page: TenantProbePage,
+    expected_tenant_id: str,
+    *,
+    timeout_ms: float,
+) -> None:
+    """Fetch and attest the fixed endpoint even when the SPA reuses cached bootstrap state."""
+
+    try:
+        raw = await asyncio.wait_for(
+            page.evaluate(
+                _ACTIVE_TENANT_ATTESTATION_SCRIPT,
+                {
+                    "endpoint": f"{TENANT_ENDPOINT_ORIGIN}{TENANT_BOOTSTRAP_ENDPOINT_PATH}",
+                    "maxBodyBytes": MAX_TENANT_RESPONSE_BYTES,
+                },
+            ),
+            timeout=timeout_ms / 1_000,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        raise TenantAttestationUnavailableError from None
+    if not isinstance(raw, dict) or set(raw) != {
+        "url",
+        "status",
+        "contentType",
+        "contentLength",
+        "body",
+        "oversize",
+    }:
+        raise TenantAttestationUnavailableError
+    if raw["oversize"] is True:
+        raise _authorization_failure("response exceeds the attestation limit")
+    if raw["oversize"] is not False:
+        raise _authorization_failure("invalid response metadata")
+    url = raw["url"]
+    status = raw["status"]
+    content_type = raw["contentType"]
+    content_length = raw["contentLength"]
+    body = raw["body"]
+    if (
+        not isinstance(url, str)
+        or type(status) is not int
+        or (content_type is not None and not isinstance(content_type, str))
+        or (content_length is not None and not isinstance(content_length, str))
+        or not isinstance(body, str)
+    ):
+        raise _authorization_failure("invalid response metadata")
+    try:
+        raw_body = body.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _authorization_failure("invalid response document") from None
+    if len(raw_body) > MAX_TENANT_RESPONSE_BYTES:
+        raise _authorization_failure("response exceeds the attestation limit")
+    await attest_tenant_response(
+        _ProbeResponse(
+            url=url,
+            status=status,
+            content_type=content_type,
+            content_length=content_length,
+            raw_body=raw_body,
+        ),
+        expected_tenant_id,
+    )
 
 
 class TenantResponseCapture:

@@ -286,6 +286,7 @@ class AuthFlowPage:
             "synthetic@example.invalid",
         ),
         identity_account_read_error: str | None = None,
+        emit_tenant_response: bool = True,
     ) -> None:
         self._url = "about:blank"
         self.authenticated = authenticated
@@ -297,6 +298,7 @@ class AuthFlowPage:
         self.stale_response = stale_response
         self.dic_submit_via_role = dic_submit_via_role
         self.login_result = login_result
+        self.emit_tenant_response = emit_tenant_response
         self.handlers: list[Callable[[FakeResponse], None]] = []
         self.goto_urls: list[str] = []
         self.waits = 0
@@ -492,6 +494,21 @@ class AuthFlowPage:
             "input[autocomplete='one-time-code']": self.mfa,
         }.get(selector, self.missing)
 
+    async def evaluate(self, expression: str, argument: object = None) -> object:
+        del expression
+        assert isinstance(argument, dict)
+        assert argument["endpoint"] == f"{DIC_ORIGIN}/backend_apiV2/bootstrap"
+        assert argument["maxBodyBytes"] > 0
+        body = await self.response.body()
+        return {
+            "url": self.response.url,
+            "status": self.response.status,
+            "contentType": await self.response.header_value("content-type"),
+            "contentLength": await self.response.header_value("content-length"),
+            "body": body.decode("utf-8"),
+            "oversize": False,
+        }
+
     async def goto(self, url: str, *, wait_until=None, timeout=None) -> object:  # noqa: ASYNC109
         del wait_until, timeout
         self.goto_urls.append(url)
@@ -504,8 +521,9 @@ class AuthFlowPage:
         elif url == f"{DIC_ORIGIN}/it/app/employees/list":
             if self.authenticated:
                 self._url = url
-                for handler in tuple(self.handlers):
-                    handler(self.response)
+                if self.emit_tenant_response:
+                    for handler in tuple(self.handlers):
+                        handler(self.response)
             else:
                 if self.session_result == "expired":
                     self._url = f"{IDENTITY_ORIGIN}/Account/LoginPasswordExpired?flow=session"
@@ -587,6 +605,28 @@ async def test_restored_session_accepts_current_bootstrap_tenant_response() -> N
     result = await authenticator(page).status()
 
     assert result.state is SessionState.AUTHENTICATED
+    assert page.handlers == []
+
+
+@pytest.mark.asyncio
+async def test_restored_session_attests_when_spa_emits_no_bootstrap_response() -> None:
+    class BootstrapTenantResponse(FakeResponse):
+        url = f"{DIC_ORIGIN}/backend_apiV2/bootstrap"
+
+        async def body(self) -> bytes:
+            return b'{"data":{"company":{"company":{"id":' + EXPECTED_TENANT.encode() + b"}}}}"
+
+    page = AuthFlowPage(
+        authenticated=True,
+        response=BootstrapTenantResponse(),
+        emit_tenant_response=False,
+    )
+
+    first = await authenticator(page).status()
+    second = await authenticator(page).status()
+
+    assert first.state is SessionState.AUTHENTICATED
+    assert second.state is SessionState.AUTHENTICATED
     assert page.handlers == []
 
 

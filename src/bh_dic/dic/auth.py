@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Protocol, cast
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from pydantic import JsonValue
@@ -40,9 +40,8 @@ from bh_dic.dic.pages import (
 )
 from bh_dic.dic.session_vault import FernetSessionVault
 from bh_dic.dic.tenant_attestation import (
-    ResponseEventSource,
     TenantAttestationUnavailableError,
-    TenantResponseCapture,
+    attest_tenant_via_page,
 )
 
 logger = logging.getLogger("bh_dic.browser.auth")
@@ -388,44 +387,39 @@ class PlaywrightAuthenticator:
         if self.page.url != "about:blank":
             raise DicAuthenticationError("DIC session probe reset reached an unexpected route")
 
-        event_source = cast(ResponseEventSource, self.page)
-        with TenantResponseCapture(event_source) as capture:
-            probe_deadline = self._control_deadline()
-            remaining = probe_deadline - self._monotonic()
-            if remaining <= 0:
-                raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
-            try:
-                await asyncio.wait_for(
-                    self.employees_page.navigate(),
-                    timeout=remaining,
-                )
-            except Exception:
-                raise DicAuthenticationError("DIC session probe navigation failed") from None
+        probe_deadline = self._control_deadline()
+        remaining = probe_deadline - self._monotonic()
+        if remaining <= 0:
+            raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
+        try:
+            await asyncio.wait_for(
+                self.employees_page.navigate(),
+                timeout=remaining,
+            )
+        except Exception:
+            raise DicAuthenticationError("DIC session probe navigation failed") from None
 
-            # The authenticated application shell is a web component SPA and its
-            # DOM marker is not an authentication boundary.  DiC can rename or
-            # replace that component independently of the fixed route and the
-            # first-party tenant response.  Requiring the legacy marker caused a
-            # valid login to time out after the UI changed.  The exact route plus
-            # the independently validated company-info response remain the two
-            # fail-closed boundaries for this probe.
-            if not self._session_probe_is_on_target_route():
-                return False
-            remaining = probe_deadline - self._monotonic()
-            if remaining <= 0:
-                raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
-            try:
-                await asyncio.wait_for(
-                    capture.attest(
-                        self.expected_tenant_id,
-                        timeout_ms=remaining * 1_000,
-                    ),
-                    timeout=remaining,
-                )
-            except (TenantAttestationUnavailableError, TimeoutError):
-                return False
-            if not self._session_probe_is_on_target_route():
-                return False
+        # The authenticated application shell is a web component SPA and its
+        # DOM marker is not an authentication boundary. DiC can also reuse a
+        # bootstrap document from browser storage, so passively waiting for the
+        # page to emit that response makes restored-session probes intermittent.
+        # The exact route plus a fresh, credentialed request to the fixed
+        # first-party tenant endpoint remain the two fail-closed boundaries.
+        if not self._session_probe_is_on_target_route():
+            return False
+        remaining = probe_deadline - self._monotonic()
+        if remaining <= 0:
+            raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
+        try:
+            await attest_tenant_via_page(
+                self.page,
+                self.expected_tenant_id,
+                timeout_ms=remaining * 1_000,
+            )
+        except TenantAttestationUnavailableError:
+            return False
+        if not self._session_probe_is_on_target_route():
+            return False
         return True
 
     async def _candidate_visible(
