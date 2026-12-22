@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from urllib.parse import urlencode
 
 import pytest
 from pydantic import SecretStr
@@ -33,19 +35,74 @@ class FakeRequest:
     method = "GET"
 
 
+_EMPLOYEE_QUERY = urlencode(
+    [
+        ("search", ""),
+        ("filter_type", "and"),
+        ("page", "1"),
+        ("per_page", "20"),
+        ("sort", "full_name"),
+        ("search_fields", "full_name,job_title,number,teams,email,tax_code"),
+        ("filter[0][field]", "active"),
+        ("filter[0][op]", "="),
+        ("filter[0][value]", "1"),
+    ]
+)
+
+
 class FakeResponse:
-    url = f"{DIC_ORIGIN}/backend_apiV2/company/info"
+    url = f"{DIC_ORIGIN}/backend_apiV2/employees?{_EMPLOYEE_QUERY}"
     status = 200
     request = FakeRequest()
+    company_id = int(EXPECTED_TENANT)
+
+    def _document(self) -> dict[str, object]:
+        paginator_url = f"{DIC_ORIGIN}/employees?{_EMPLOYEE_QUERY}"
+        return {
+            "current_page": 1,
+            "data": [
+                {
+                    "id": 101,
+                    "company_id": self.company_id,
+                    "active": True,
+                    "full_name": "Synthetic Employee",
+                    "email": "synthetic@example.invalid",
+                    "tax_code": "SYNTHETIC123456",
+                    "number": "SYN-001",
+                    "job_title": "Tester",
+                    "has_access": True,
+                    "invited": False,
+                    "current_contract": None,
+                    "current_workplace": None,
+                    "main_role": None,
+                }
+            ],
+            "first_page_url": paginator_url,
+            "from": 1,
+            "last_page": 1,
+            "last_page_url": paginator_url,
+            "links": [
+                {"url": None, "label": "Previous", "active": False},
+                {"url": paginator_url, "label": "1", "active": True},
+                {"url": None, "label": "Next", "active": False},
+            ],
+            "next_page_url": None,
+            "path": f"{DIC_ORIGIN}/employees",
+            "per_page": 20,
+            "prev_page_url": None,
+            "to": 1,
+            "total": 1,
+        }
 
     async def header_value(self, name: str) -> str | None:
+        body = await self.body()
         return {
             "content-type": "application/json; charset=utf-8",
-            "content-length": "57",
+            "content-length": str(len(body)),
         }.get(name.casefold())
 
     async def body(self) -> bytes:
-        return b'{"data":{"company":{"id":' + EXPECTED_TENANT.encode() + b"}}}"
+        return json.dumps(self._document(), separators=(",", ":")).encode()
 
 
 class FlowLocator:
@@ -286,7 +343,7 @@ class AuthFlowPage:
             "synthetic@example.invalid",
         ),
         identity_account_read_error: str | None = None,
-        emit_tenant_response: bool = True,
+        emit_employee_response: bool = True,
     ) -> None:
         self._url = "about:blank"
         self.authenticated = authenticated
@@ -298,7 +355,7 @@ class AuthFlowPage:
         self.stale_response = stale_response
         self.dic_submit_via_role = dic_submit_via_role
         self.login_result = login_result
-        self.emit_tenant_response = emit_tenant_response
+        self.emit_employee_response = emit_employee_response
         self.handlers: list[Callable[[FakeResponse], None]] = []
         self.goto_urls: list[str] = []
         self.waits = 0
@@ -494,21 +551,6 @@ class AuthFlowPage:
             "input[autocomplete='one-time-code']": self.mfa,
         }.get(selector, self.missing)
 
-    async def evaluate(self, expression: str, argument: object = None) -> object:
-        del expression
-        assert isinstance(argument, dict)
-        assert argument["endpoint"] == f"{DIC_ORIGIN}/backend_apiV2/bootstrap"
-        assert argument["maxBodyBytes"] > 0
-        body = await self.response.body()
-        return {
-            "url": self.response.url,
-            "status": self.response.status,
-            "contentType": await self.response.header_value("content-type"),
-            "contentLength": await self.response.header_value("content-length"),
-            "body": body.decode("utf-8"),
-            "oversize": False,
-        }
-
     async def goto(self, url: str, *, wait_until=None, timeout=None) -> object:  # noqa: ASYNC109
         del wait_until, timeout
         self.goto_urls.append(url)
@@ -521,7 +563,7 @@ class AuthFlowPage:
         elif url == f"{DIC_ORIGIN}/it/app/employees/list":
             if self.authenticated:
                 self._url = url
-                if self.emit_tenant_response:
+                if self.emit_employee_response:
                     for handler in tuple(self.handlers):
                         handler(self.response)
             else:
@@ -593,34 +635,8 @@ async def test_restored_session_is_probed_from_about_blank_and_attested() -> Non
 
 
 @pytest.mark.asyncio
-async def test_restored_session_accepts_current_bootstrap_tenant_response() -> None:
-    class BootstrapTenantResponse(FakeResponse):
-        url = f"{DIC_ORIGIN}/backend_apiV2/bootstrap"
-
-        async def body(self) -> bytes:
-            return b'{"data":{"company":{"company":{"id":' + EXPECTED_TENANT.encode() + b"}}}}"
-
-    page = AuthFlowPage(authenticated=True, response=BootstrapTenantResponse())
-
-    result = await authenticator(page).status()
-
-    assert result.state is SessionState.AUTHENTICATED
-    assert page.handlers == []
-
-
-@pytest.mark.asyncio
-async def test_restored_session_attests_when_spa_emits_no_bootstrap_response() -> None:
-    class BootstrapTenantResponse(FakeResponse):
-        url = f"{DIC_ORIGIN}/backend_apiV2/bootstrap"
-
-        async def body(self) -> bytes:
-            return b'{"data":{"company":{"company":{"id":' + EXPECTED_TENANT.encode() + b"}}}}"
-
-    page = AuthFlowPage(
-        authenticated=True,
-        response=BootstrapTenantResponse(),
-        emit_tenant_response=False,
-    )
+async def test_restored_session_attestation_is_repeatable_without_bootstrap_response() -> None:
+    page = AuthFlowPage(authenticated=True)
 
     first = await authenticator(page).status()
     second = await authenticator(page).status()
@@ -642,7 +658,7 @@ async def test_restored_session_does_not_depend_on_legacy_dom_marker() -> None:
 
 
 @pytest.mark.asyncio
-async def test_legacy_tenant_endpoint_unauthorized_session_is_unknown() -> None:
+async def test_employee_endpoint_unauthorized_session_is_unknown() -> None:
     page = AuthFlowPage(authenticated=True)
     page.response.status = 401
 
@@ -662,11 +678,10 @@ async def test_session_status_is_unknown_after_exact_identity_redirect() -> None
 
 @pytest.mark.asyncio
 async def test_session_status_is_unknown_for_anonymous_app_shell() -> None:
-    class AnonymousBootstrapResponse(FakeResponse):
-        url = f"{DIC_ORIGIN}/backend_apiV2/bootstrap"
+    class AnonymousEmployeeResponse(FakeResponse):
         status = 401
 
-    page = AuthFlowPage(authenticated=True, response=AnonymousBootstrapResponse())
+    page = AuthFlowPage(authenticated=True, response=AnonymousEmployeeResponse())
 
     assert (await authenticator(page).status()).state is SessionState.UNKNOWN
     assert page.handlers == []
@@ -700,8 +715,7 @@ async def test_session_probe_reports_password_expired_without_route_details() ->
 @pytest.mark.asyncio
 async def test_authenticated_session_rejects_different_tenant() -> None:
     class OtherTenantResponse(FakeResponse):
-        async def body(self) -> bytes:
-            return b'{"data":{"company":{"id":987654321}}}'
+        company_id = 987_654_321
 
     with pytest.raises(DicAuthorizationError, match="does not match"):
         await authenticator(
@@ -712,8 +726,7 @@ async def test_authenticated_session_rejects_different_tenant() -> None:
 @pytest.mark.asyncio
 async def test_stale_pre_navigation_response_cannot_attest_new_probe() -> None:
     class OtherTenantResponse(FakeResponse):
-        async def body(self) -> bytes:
-            return b'{"data":{"company":{"id":987654321}}}'
+        company_id = 987_654_321
 
     page = AuthFlowPage(
         authenticated=True,
@@ -862,8 +875,7 @@ async def test_existing_idp_sso_is_tenant_attested_without_credential_actions() 
 @pytest.mark.asyncio
 async def test_existing_idp_sso_rejects_wrong_tenant_without_credential_actions() -> None:
     class OtherTenantResponse(FakeResponse):
-        async def body(self) -> bytes:
-            return b'{"data":{"company":{"id":987654321}}}'
+        company_id = 987_654_321
 
     page = AuthFlowPage(response=OtherTenantResponse())
     transitions = [
@@ -1432,8 +1444,7 @@ async def test_sso_completion_is_accepted_only_after_tenant_attestation() -> Non
 @pytest.mark.asyncio
 async def test_sso_completion_rejects_a_different_tenant_without_password_action() -> None:
     class OtherTenantResponse(FakeResponse):
-        async def body(self) -> bytes:
-            return b'{"data":{"company":{"id":987654321}}}'
+        company_id = 987_654_321
 
     page = AuthFlowPage(
         email_result="passwordless",
@@ -1802,8 +1813,7 @@ async def test_post_submit_completion_timeout_is_outcome_unknown() -> None:
 @pytest.mark.asyncio
 async def test_post_submit_tenant_probe_failure_is_outcome_unknown() -> None:
     class OtherTenantResponse(FakeResponse):
-        async def body(self) -> bytes:
-            return b'{"data":{"company":{"id":987654321}}}'
+        company_id = 987_654_321
 
     page = AuthFlowPage(response=OtherTenantResponse())
 

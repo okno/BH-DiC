@@ -39,10 +39,6 @@ from bh_dic.dic.pages import (
     PageLike,
 )
 from bh_dic.dic.session_vault import FernetSessionVault
-from bh_dic.dic.tenant_attestation import (
-    TenantAttestationUnavailableError,
-    attest_tenant_via_page,
-)
 
 logger = logging.getLogger("bh_dic.browser.auth")
 
@@ -268,7 +264,12 @@ class PlaywrightAuthenticator:
             raise DicConfigurationError("login_timeout_ms must be between 5000 and 300000")
         self.page = page
         self.login_page = LoginPage(page, base_url, timeout_ms=login_timeout_ms)
-        self.employees_page = EmployeesListPage(page, base_url, timeout_ms=login_timeout_ms)
+        self.employees_page = EmployeesListPage(
+            page,
+            base_url,
+            timeout_ms=login_timeout_ms,
+            expected_tenant_id=expected_tenant_id,
+        )
         self.expected_tenant_id = expected_tenant_id
         self._clock = clock
         self._monotonic = monotonic
@@ -369,56 +370,24 @@ class PlaywrightAuthenticator:
         if self.expected_tenant_id is None:
             raise DicConfigurationError("expected DIC tenant is not configured")
 
-        # Cancel and drain requests owned by the previous document before installing
-        # the attestation listener. Otherwise a late company response could attest
-        # the new fixed-route probe.
-        try:
-            await self.page.goto(
-                "about:blank",
-                wait_until="domcontentloaded",
-                timeout=self.login_page.timeout_ms,
-            )
-            await self.page.wait_for_load_state(
-                "domcontentloaded", timeout=self.login_page.timeout_ms
-            )
-            await asyncio.sleep(0)
-        except Exception:
-            raise DicAuthenticationError("DIC session probe reset failed") from None
-        if self.page.url != "about:blank":
-            raise DicAuthenticationError("DIC session probe reset reached an unexpected route")
-
         probe_deadline = self._control_deadline()
         remaining = probe_deadline - self._monotonic()
         if remaining <= 0:
             raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
         try:
-            await asyncio.wait_for(
-                self.employees_page.navigate(),
+            attested = await asyncio.wait_for(
+                self.employees_page.attest_authenticated_tenant(),
                 timeout=remaining,
             )
+        except DicSessionExpiredError:
+            return False
+        except DicAuthorizationError:
+            raise
         except Exception:
-            raise DicAuthenticationError("DIC session probe navigation failed") from None
-
-        # The authenticated application shell is a web component SPA and its
-        # DOM marker is not an authentication boundary. DiC can also reuse a
-        # bootstrap document from browser storage, so passively waiting for the
-        # page to emit that response makes restored-session probes intermittent.
-        # The exact route plus a fresh, credentialed request to the fixed
-        # first-party tenant endpoint remain the two fail-closed boundaries.
-        if not self._session_probe_is_on_target_route():
-            return False
-        remaining = probe_deadline - self._monotonic()
-        if remaining <= 0:
-            raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
-        try:
-            await attest_tenant_via_page(
-                self.page,
-                self.expected_tenant_id,
-                timeout_ms=remaining * 1_000,
-            )
-        except TenantAttestationUnavailableError:
-            return False
-        if not self._session_probe_is_on_target_route():
+            if not self._session_probe_is_on_target_route():
+                return False
+            raise DicAuthenticationError("DIC session probe response unavailable") from None
+        if not attested or not self._session_probe_is_on_target_route():
             return False
         return True
 

@@ -651,6 +651,34 @@ def test_summary_supports_legacy_form_and_current_read_only_table() -> None:
 
 
 @pytest.mark.asyncio
+async def test_employee_list_attests_session_from_authorized_tenant_response() -> None:
+    page = EmployeeApiSyntheticPage()
+    page.api_pages = {1: [_api_employee(101)]}
+    page.api_total = 1
+
+    attested = await EmployeesListPage(
+        page,
+        "https://secure.dipendentincloud.it",
+        expected_tenant_id="123456789",
+    ).attest_authenticated_tenant()
+
+    assert attested is True
+
+
+@pytest.mark.asyncio
+async def test_employee_list_cannot_attest_an_empty_tenant() -> None:
+    page = EmployeeApiSyntheticPage()
+
+    attested = await EmployeesListPage(
+        page,
+        "https://secure.dipendentincloud.it",
+        expected_tenant_id="123456789",
+    ).attest_authenticated_tenant()
+
+    assert attested is False
+
+
+@pytest.mark.asyncio
 async def test_employee_list_reads_passive_redacted_response_and_paginates() -> None:
     page = EmployeeApiSyntheticPage()
     first = _api_employee(101, active=False)
