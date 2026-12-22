@@ -9,6 +9,7 @@ import pytest
 from bh_dic.dic.errors import DicAuthorizationError
 from bh_dic.dic.tenant_attestation import (
     MAX_TENANT_RESPONSE_BYTES,
+    TenantAttestationUnavailableError,
     TenantResponseCapture,
     attest_tenant_response,
 )
@@ -95,6 +96,13 @@ async def test_attestation_rejects_wrong_response_metadata(
 ) -> None:
     with pytest.raises(DicAuthorizationError, match=message):
         await attest_tenant_response(Response(**overrides), EXPECTED_TENANT)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_attestation_classifies_anonymous_bootstrap(status: int) -> None:
+    with pytest.raises(TenantAttestationUnavailableError):
+        await attest_tenant_response(Response(status=status), EXPECTED_TENANT)
 
 
 @pytest.mark.asyncio
@@ -193,7 +201,7 @@ class EventSource:
 async def test_capture_times_out_and_removes_listener() -> None:
     source = EventSource()
 
-    with pytest.raises(DicAuthorizationError, match="timed out"):
+    with pytest.raises(TenantAttestationUnavailableError):
         with TenantResponseCapture(source) as capture:  # type: ignore[arg-type]
             await capture.attest(EXPECTED_TENANT, timeout_ms=1)
 

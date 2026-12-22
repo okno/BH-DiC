@@ -39,7 +39,11 @@ from bh_dic.dic.pages import (
     PageLike,
 )
 from bh_dic.dic.session_vault import FernetSessionVault
-from bh_dic.dic.tenant_attestation import ResponseEventSource, TenantResponseCapture
+from bh_dic.dic.tenant_attestation import (
+    ResponseEventSource,
+    TenantAttestationUnavailableError,
+    TenantResponseCapture,
+)
 
 logger = logging.getLogger("bh_dic.browser.auth")
 
@@ -418,8 +422,8 @@ class PlaywrightAuthenticator:
                     ),
                     timeout=remaining,
                 )
-            except TimeoutError:
-                raise DicAuthenticationError("DIC session probe timed out") from None
+            except (TenantAttestationUnavailableError, TimeoutError):
+                return False
             if not self._session_probe_is_on_target_route():
                 return False
         return True

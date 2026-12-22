@@ -602,19 +602,31 @@ async def test_restored_session_does_not_depend_on_legacy_dom_marker() -> None:
 
 
 @pytest.mark.asyncio
-async def test_restored_session_still_requires_tenant_attestation() -> None:
+async def test_legacy_tenant_endpoint_unauthorized_session_is_unknown() -> None:
     page = AuthFlowPage(authenticated=True)
     page.response.status = 401
 
-    with pytest.raises(DicAuthorizationError, match="attestation failed"):
-        await authenticator(page).status()
+    result = await authenticator(page).status()
 
+    assert result.state is SessionState.UNKNOWN
     assert page.handlers == []
 
 
 @pytest.mark.asyncio
 async def test_session_status_is_unknown_after_exact_identity_redirect() -> None:
     page = AuthFlowPage(authenticated=False)
+
+    assert (await authenticator(page).status()).state is SessionState.UNKNOWN
+    assert page.handlers == []
+
+
+@pytest.mark.asyncio
+async def test_session_status_is_unknown_for_anonymous_app_shell() -> None:
+    class AnonymousBootstrapResponse(FakeResponse):
+        url = f"{DIC_ORIGIN}/backend_apiV2/bootstrap"
+        status = 401
+
+    page = AuthFlowPage(authenticated=True, response=AnonymousBootstrapResponse())
 
     assert (await authenticator(page).status()).state is SessionState.UNKNOWN
     assert page.handlers == []
