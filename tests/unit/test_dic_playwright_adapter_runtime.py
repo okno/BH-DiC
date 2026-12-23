@@ -125,6 +125,9 @@ def _adapter(
     live_writes_enabled: bool = False,
     quarantine_root: Path | None = None,
     verified_session_callback: Callable[[], Awaitable[None]] | None = None,
+    read_attestation_ttl_seconds: float = 60.0,
+    read_attestation_max_operations: int = 32,
+    monotonic_clock: Callable[[], float] | None = None,
 ) -> tuple[PlaywrightDicAdapter, DirectCoordinator]:
     direct = coordinator or DirectCoordinator()
     adapter = PlaywrightDicAdapter(  # type: ignore[arg-type]
@@ -135,6 +138,9 @@ def _adapter(
         live_writes_enabled=live_writes_enabled,
         state_digest_key=b"s" * 32,
         verified_session_callback=verified_session_callback,
+        read_attestation_ttl_seconds=read_attestation_ttl_seconds,
+        read_attestation_max_operations=read_attestation_max_operations,
+        **({"monotonic_clock": monotonic_clock} if monotonic_clock is not None else {}),
     )
     return adapter, direct
 
@@ -451,8 +457,50 @@ async def test_read_protocol_delegates_only_after_tenant_bound_authentication() 
     adapter._timestamps.read_enabled.assert_awaited_once()
 
     adapter._auth = _auth(SessionState.UNKNOWN)
+    assert (await adapter.session_status()).state is SessionState.UNKNOWN
     with pytest.raises(DicAuthenticationError, match="tenant-bound"):
         await adapter.list_employees(query)
+
+
+@pytest.mark.asyncio
+async def test_read_attestation_lease_is_bounded_by_operation_count_and_time() -> None:
+    now = [100.0]
+    adapter, _ = _adapter(
+        read_attestation_ttl_seconds=10,
+        read_attestation_max_operations=2,
+        monotonic_clock=lambda: now[0],
+    )
+    adapter._auth = _auth()
+    result = EmployeeListResult(items=(), page=1, page_size=25, total=0, has_next=False)
+    adapter._employees = SimpleNamespace(list=AsyncMock(return_value=result))
+
+    await adapter.list_employees(EmployeeListQuery())
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 1
+
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 2
+
+    now[0] += 11
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_read_attestation_lease_is_cleared_after_timeout() -> None:
+    adapter, _ = _adapter()
+    adapter._auth = _auth()
+    result = EmployeeListResult(items=(), page=1, page_size=25, total=0, has_next=False)
+    adapter._employees = SimpleNamespace(list=AsyncMock(return_value=result))
+
+    await adapter.list_employees(EmployeeListQuery())
+    adapter._employees.list = AsyncMock(side_effect=TimeoutError("synthetic timeout"))
+    with pytest.raises(TimeoutError):
+        await adapter.list_employees(EmployeeListQuery())
+
+    adapter._employees.list = AsyncMock(return_value=result)
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 2
 
 
 @pytest.mark.asyncio

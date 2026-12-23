@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import stat
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -154,6 +155,9 @@ class PlaywrightDicAdapter:
         live_writes_enabled: bool = False,
         state_digest_key: bytes | None = None,
         verified_session_callback: Callable[[], Awaitable[None]] | None = None,
+        read_attestation_ttl_seconds: float = 60.0,
+        read_attestation_max_operations: int = 32,
+        monotonic_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if live_writes_enabled and expected_tenant_id is None:
             raise DicWriteDisabledError("live writes require an explicitly configured DIC tenant")
@@ -162,8 +166,17 @@ class PlaywrightDicAdapter:
         self._quarantine_root = quarantine_root.resolve() if quarantine_root else None
         if state_digest_key is not None and len(state_digest_key) < 32:
             raise DicConfigurationError("DIC state digest key must contain at least 32 bytes")
+        if not 1 <= read_attestation_ttl_seconds <= 300:
+            raise DicConfigurationError("DIC read attestation TTL is outside the safe bound")
+        if not 1 <= read_attestation_max_operations <= 100:
+            raise DicConfigurationError("DIC read attestation budget is outside the safe bound")
         self._state_digest_key = bytes(state_digest_key) if state_digest_key is not None else None
         self._verified_session_callback = verified_session_callback
+        self._read_attestation_ttl_seconds = read_attestation_ttl_seconds
+        self._read_attestation_max_operations = read_attestation_max_operations
+        self._monotonic_clock = monotonic_clock
+        self._read_attestation_until = 0.0
+        self._read_attestation_remaining = 0
         self._auth = PlaywrightAuthenticator(
             page,
             base_url,
@@ -191,18 +204,43 @@ class PlaywrightDicAdapter:
         if self._closed:
             raise DicValidationError("Playwright DIC adapter is closed")
 
-    async def _read(self, name: str, operation: Callable[[], Awaitable[T]]) -> T:
-        self._ensure_open()
+    def _clear_read_attestation(self) -> None:
+        self._read_attestation_until = 0.0
+        self._read_attestation_remaining = 0
 
-        async def authenticated_operation() -> T:
+    def _record_read_attestation(self) -> None:
+        self._read_attestation_until = self._monotonic_clock() + self._read_attestation_ttl_seconds
+        self._read_attestation_remaining = self._read_attestation_max_operations
+
+    async def _require_read_attestation(self) -> None:
+        now = self._monotonic_clock()
+        if self._read_attestation_remaining <= 0 or now >= self._read_attestation_until:
+            self._clear_read_attestation()
             status = await self._auth.status()
             if status.state is not SessionState.AUTHENTICATED:
                 raise DicAuthenticationError(
                     "an authenticated, tenant-bound DIC session is required"
                 )
-            result = await operation()
-            await self._notify_verified_session()
-            return result
+            self._record_read_attestation()
+        self._read_attestation_remaining -= 1
+
+    async def _read(self, name: str, operation: Callable[[], Awaitable[T]]) -> T:
+        self._ensure_open()
+
+        async def authenticated_operation() -> T:
+            try:
+                await self._require_read_attestation()
+                result = await operation()
+                await self._notify_verified_session()
+                return result
+            except (
+                DicAuthenticationError,
+                DicAuthorizationError,
+                TimeoutError,
+                ConnectionError,
+            ):
+                self._clear_read_attestation()
+                raise
 
         try:
             return await self._coordinator.run_read(name, "dic-browser", authenticated_operation)
@@ -227,6 +265,10 @@ class PlaywrightDicAdapter:
     async def _session_status(self, *, notify_verified: bool) -> SessionStatus:
         async def status_operation() -> SessionStatus:
             status = await self._auth.status()
+            if status.state is SessionState.AUTHENTICATED:
+                self._record_read_attestation()
+            else:
+                self._clear_read_attestation()
             if notify_verified and status.state is SessionState.AUTHENTICATED:
                 await self._notify_verified_session()
             return status
@@ -333,6 +375,8 @@ class PlaywrightDicAdapter:
             raise DicAuthOutcomeUnknownError(DicAuthStage.CREDENTIAL_SUBMIT)
         if authenticated is None:
             raise DicAuthOutcomeUnknownError(DicAuthStage.CREDENTIAL_SUBMIT)
+        if authenticated.state is SessionState.AUTHENTICATED:
+            self._record_read_attestation()
         return authenticated
 
     async def session_status(self) -> SessionStatus:
@@ -1374,6 +1418,7 @@ class PlaywrightDicAdapter:
         if self._closed:
             return
         self._closed = True
+        self._clear_read_attestation()
         await self._coordinator.close()
 
 
