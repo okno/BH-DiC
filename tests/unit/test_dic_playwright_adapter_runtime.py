@@ -504,6 +504,22 @@ async def test_read_attestation_lease_is_cleared_after_timeout() -> None:
 
 
 @pytest.mark.asyncio
+async def test_bulk_read_session_reuses_one_attestation_and_clears_it_on_exit() -> None:
+    adapter, _ = _adapter(read_attestation_max_operations=1)
+    adapter._auth = _auth()
+    result = EmployeeListResult(items=(), page=1, page_size=25, total=0, has_next=False)
+    adapter._employees = SimpleNamespace(list=AsyncMock(return_value=result))
+
+    async with adapter.bulk_read_session():
+        for _ in range(40):
+            await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 1
+
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_verified_session_callback_runs_only_after_attested_success() -> None:
     events: list[str] = []
 

@@ -11,7 +11,8 @@ import os
 import re
 import stat
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -143,6 +144,9 @@ class _WriteBaseline:
 class PlaywrightDicAdapter:
     """No generic navigation/click API is exposed outside this class."""
 
+    _BULK_READ_TTL_SECONDS = 15 * 60.0
+    _BULK_READ_MAX_OPERATIONS = 500
+
     def __init__(
         self,
         page: PageLike,
@@ -177,6 +181,7 @@ class PlaywrightDicAdapter:
         self._monotonic_clock = monotonic_clock
         self._read_attestation_until = 0.0
         self._read_attestation_remaining = 0
+        self._bulk_read_active = False
         self._auth = PlaywrightAuthenticator(
             page,
             base_url,
@@ -209,8 +214,18 @@ class PlaywrightDicAdapter:
         self._read_attestation_remaining = 0
 
     def _record_read_attestation(self) -> None:
-        self._read_attestation_until = self._monotonic_clock() + self._read_attestation_ttl_seconds
-        self._read_attestation_remaining = self._read_attestation_max_operations
+        ttl_seconds = (
+            self._BULK_READ_TTL_SECONDS
+            if self._bulk_read_active
+            else self._read_attestation_ttl_seconds
+        )
+        max_operations = (
+            self._BULK_READ_MAX_OPERATIONS
+            if self._bulk_read_active
+            else self._read_attestation_max_operations
+        )
+        self._read_attestation_until = self._monotonic_clock() + ttl_seconds
+        self._read_attestation_remaining = max_operations
 
     async def _require_read_attestation(self) -> None:
         now = self._monotonic_clock()
@@ -223,6 +238,26 @@ class PlaywrightDicAdapter:
                 )
             self._record_read_attestation()
         self._read_attestation_remaining -= 1
+
+    @asynccontextmanager
+    async def bulk_read_session(self) -> AsyncIterator[None]:
+        """Hold one bounded tenant attestation across a deterministic serial bulk read."""
+
+        self._ensure_open()
+        if self._bulk_read_active:
+            raise DicValidationError("nested DIC bulk read sessions are not supported")
+        self._bulk_read_active = True
+        self._clear_read_attestation()
+        try:
+            status = await self._session_status(notify_verified=True)
+            if status.state is not SessionState.AUTHENTICATED:
+                raise DicAuthenticationError(
+                    "an authenticated, tenant-bound DIC session is required"
+                )
+            yield
+        finally:
+            self._bulk_read_active = False
+            self._clear_read_attestation()
 
     async def _read(self, name: str, operation: Callable[[], Awaitable[T]]) -> T:
         self._ensure_open()
