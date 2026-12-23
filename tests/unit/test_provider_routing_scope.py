@@ -103,6 +103,19 @@ def test_payroll_tool_failure_has_a_safe_local_clarification() -> None:
     assert fallback.clarification is not None
 
 
+def test_payroll_comparison_terms_survive_minimization_and_fail_over_safely() -> None:
+    minimized, _ = minimize_hr_router_request("chi guadagna di più?")
+    scope = narrow_provider_routing_scope(minimized, VISIBLE)
+
+    assert minimized == "payroll maximum_value"
+    assert scope.family == "payroll"
+    assert scope.function_ids == frozenset({"EMP-PAY-001", "EMP-PAY-002"})
+    fallback = safe_provider_failure_fallback(scope, minimized)
+    assert fallback is not None
+    assert fallback.function_id == "EMP-PAY-002"
+    assert fallback.clarification is None
+
+
 def test_write_markers_never_receive_a_local_failure_fallback() -> None:
     minimized, _ = minimize_hr_router_request("Elimina i documenti del dipendente")
     scope = narrow_provider_routing_scope(minimized, VISIBLE)

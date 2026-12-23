@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal, cast
 
 from pydantic import JsonValue
@@ -3430,23 +3430,6 @@ class BHApplicationCoordinator(InteractionCoordinator):
                     ),
                 )
 
-            def net_text(record: PayrollMetadata) -> str:
-                if record.net_cents is None:
-                    return "—"
-                euros, cents = divmod(record.net_cents, 100)
-                whole = f"{euros:,}".replace(",", ".")
-                return f"€ {whole},{cents:02d}"
-
-            def attachment_text(record: PayrollMetadata) -> str:
-                if record.attachment_url is None:
-                    return "PDF non disponibile"
-                if "protected_documents:download" not in actor.entitlements:
-                    return "PDF disponibile; download non autorizzato per il ruolo corrente"
-                target = record.attachment_url.get_secret_value()
-                if len(target) > 850:
-                    return "PDF disponibile su DIC; link temporaneo troppo lungo per Discord"
-                return f"[Apri il PDF della busta paga](<{target}>)"
-
             return InteractionResult(
                 title=f"Busta paga {employee_id}",
                 description=(
@@ -3460,9 +3443,10 @@ class BHApplicationCoordinator(InteractionCoordinator):
                         if record.month is not None
                         else str(record.year),
                         (
-                            f"Netto a pagare: **{net_text(record)}** · "
+                            f"Netto a pagare: **{self._format_euro_cents(record.net_cents)}** · "
                             f"emessa: {record.published_at or '—'} · "
-                            f"stato: {record.status or '—'}\n{attachment_text(record)}"
+                            f"stato: {record.status or '—'}\n"
+                            f"{self._payroll_attachment_text(record, actor)}"
                         ),
                     )
                     for record in shown_payroll_records
@@ -3471,6 +3455,131 @@ class BHApplicationCoordinator(InteractionCoordinator):
                 correlation_id=correlation_id,
             )
         if function_id == "EMP-PAY-002":
+            analysis_raw = intent.parameters.get("analysis")
+            if analysis_raw is not None:
+                if analysis_raw not in {"maximum", "minimum", "ranking", "average"}:
+                    raise ApplicationError("payroll comparison mode is invalid")
+                limit_raw = intent.parameters.get("limit", 1)
+                if (
+                    isinstance(limit_raw, bool)
+                    or not isinstance(limit_raw, int)
+                    or not 1 <= limit_raw <= 25
+                ):
+                    raise ApplicationError("payroll comparison limit is invalid")
+                status_raw = intent.parameters.get("status", "all")
+                if status_raw not in {"active", "inactive", "all"}:
+                    raise ApplicationError("payroll comparison employee status is invalid")
+                employee_filter = {
+                    "active": EmployeeFilter.ACTIVE,
+                    "inactive": EmployeeFilter.INACTIVE,
+                    "all": EmployeeFilter.ALL,
+                }[str(status_raw)]
+                comparison_year = intent.parameters.get("year")
+                comparison_month = intent.parameters.get("month")
+                if (comparison_year is None) != (comparison_month is None):
+                    raise ApplicationError("payroll comparison period is incomplete")
+                if comparison_year is not None and (
+                    isinstance(comparison_year, bool)
+                    or not isinstance(comparison_year, int)
+                    or not 2000 <= comparison_year <= 2200
+                ):
+                    raise ApplicationError("payroll comparison year is invalid")
+                if comparison_month is not None and (
+                    isinstance(comparison_month, bool)
+                    or not isinstance(comparison_month, int)
+                    or not 1 <= comparison_month <= 12
+                ):
+                    raise ApplicationError("payroll comparison month is invalid")
+                comparison = await self.dic.compare_payroll_nets(
+                    employee_filter=employee_filter,
+                    year=cast(int | None, comparison_year),
+                    month=cast(int | None, comparison_month),
+                )
+                if not comparison.rows:
+                    period_label = (
+                        f"{comparison_month:02d}/{comparison_year}"
+                        if isinstance(comparison_month, int) and isinstance(comparison_year, int)
+                        else "negli ultimi cedolini disponibili"
+                    )
+                    return InteractionResult(
+                        title="Confronto buste paga",
+                        description=(
+                            f"Ho controllato {comparison.scanned} dipendenti, ma non ho trovato "
+                            f"un netto confrontabile {period_label}. Non invento valori mancanti."
+                        ),
+                        correlation_id=correlation_id,
+                        success=False,
+                    )
+
+                if analysis_raw == "minimum":
+                    boundary = comparison.rows[-1].payroll.net_cents
+                    selected_rows = tuple(
+                        row for row in comparison.rows if row.payroll.net_cents == boundary
+                    )[:limit_raw]
+                elif analysis_raw == "maximum":
+                    boundary = comparison.rows[0].payroll.net_cents
+                    selected_rows = tuple(
+                        row for row in comparison.rows if row.payroll.net_cents == boundary
+                    )[:limit_raw]
+                elif analysis_raw == "ranking":
+                    selected_rows = comparison.rows[:limit_raw]
+                else:
+                    selected_rows = ()
+
+                title, description = self._presenter.payroll_comparison(
+                    analysis=cast(
+                        Literal["maximum", "minimum", "ranking", "average"],
+                        analysis_raw,
+                    ),
+                    scanned=comparison.scanned,
+                    with_net=comparison.with_net,
+                    year=cast(int | None, comparison_year),
+                    month=cast(int | None, comparison_month),
+                )
+                if analysis_raw == "average":
+                    average = int(
+                        (
+                            Decimal(sum(row.payroll.net_cents or 0 for row in comparison.rows))
+                            / Decimal(len(comparison.rows))
+                        ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                    )
+                    return InteractionResult(
+                        title=title,
+                        description=description,
+                        fields=(
+                            ResultField(
+                                "Netto medio",
+                                f"**{self._format_euro_cents(average)}**",
+                            ),
+                        ),
+                        correlation_id=correlation_id,
+                    )
+
+                return InteractionResult(
+                    title=title,
+                    description=description,
+                    fields=tuple(
+                        ResultField(
+                            (
+                                f"{index}. {self._employee_display_name(row.employee)} · "
+                                f"ID {row.employee.employee_id}"
+                                if analysis_raw == "ranking"
+                                else (
+                                    f"{self._employee_display_name(row.employee)} · "
+                                    f"ID {row.employee.employee_id}"
+                                )
+                            ),
+                            (
+                                f"Netto: **{self._format_euro_cents(row.payroll.net_cents)}** · "
+                                f"periodo: {row.payroll.month:02d}/{row.payroll.year}\n"
+                                f"{self._payroll_attachment_text(row.payroll, actor)}"
+                            ),
+                        )
+                        for index, row in enumerate(selected_rows, start=1)
+                    ),
+                    correlation_id=correlation_id,
+                )
+
             month_raw = intent.parameters.get("month")
             year_raw = intent.parameters.get("year")
             if (
@@ -4610,6 +4719,25 @@ class BHApplicationCoordinator(InteractionCoordinator):
         except InputValidationError:
             return item.display_name_redacted
         return value or item.display_name_redacted
+
+    @staticmethod
+    def _format_euro_cents(value: int | None) -> str:
+        if value is None:
+            return "—"
+        euros, cents = divmod(value, 100)
+        whole = f"{euros:,}".replace(",", ".")
+        return f"€ {whole},{cents:02d}"
+
+    @staticmethod
+    def _payroll_attachment_text(record: PayrollMetadata, actor: DiscordActor) -> str:
+        if record.attachment_url is None:
+            return "PDF non disponibile"
+        if "protected_documents:download" not in actor.entitlements:
+            return "PDF disponibile; download non autorizzato per il ruolo corrente"
+        target = record.attachment_url.get_secret_value()
+        if len(target) > 850:
+            return "PDF disponibile su DIC; link temporaneo troppo lungo per Discord"
+        return f"[Apri il PDF della busta paga](<{target}>)"
 
     @classmethod
     def _employee_export_rows(

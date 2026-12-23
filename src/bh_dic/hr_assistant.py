@@ -169,6 +169,25 @@ _COLLOQUIAL_PAY_REQUEST = re.compile(
     r"(?:prende|percepisce|riceve|guadagna|incassa))\b",
     re.IGNORECASE,
 )
+_PAYROLL_COMPARISON = re.compile(
+    r"(?ix)\b(?:"
+    r"(?:chi|qual(?:e)?|quanto)\b.{0,56}\b(?:guadagn\w*|pres[oa]|prend\w*|percep\w*|"
+    r"ricev\w*|incass\w*|pagat\w*|stipendi\w*|retribuzion\w*|nett\w*)"
+    r".{0,40}\b(?:pi[uù]|meno|maggior\w*|minor\w*|massim\w*|minim\w*|alt\w*|bass\w*)|"
+    r"(?:stipendi\w*|retribuzion\w*|nett\w*|bust[ae]\s+pag[ae]|cedolin\w*)"
+    r".{0,64}\b(?:pi[uù]\s+alt\w*|pi[uù]\s+bass\w*|maggior\w*|minor\w*|"
+    r"massim\w*|minim\w*|classifica|ranking|top|media|confront\w*|compar\w*)|"
+    r"(?:classifica|ranking|top|confront\w*|compar\w*|media)"
+    r".{0,64}\b(?:stipendi\w*|retribuzion\w*|nett\w*|bust[ae]\s+pag[ae]|cedolin\w*)"
+    r")\b"
+)
+_PAYROLL_COMPARISON_MINIMUM = re.compile(r"(?i)\b(?:meno|pi[uù]\s+bass\w*|minor\w*|minim\w*)\b")
+_PAYROLL_COMPARISON_AVERAGE = re.compile(r"(?i)\b(?:media|medio|media\s+netta)\b")
+_PAYROLL_COMPARISON_RANKING = re.compile(r"(?i)\b(?:classifica|ranking|top|graduatoria|ordin\w*)\b")
+_PAYROLL_COMPARISON_LIMIT = re.compile(
+    r"(?ix)\b(?:top\s*)?(?P<limit>[2-9]|1\d|2[0-5])\s+"
+    r"(?:stipendi\w*|retribuzion\w*|nett\w*|bust[ae]\s+pag[ae]|cedolin\w*)\b"
+)
 _COLLOQUIAL_PAY_TARGET = re.compile(
     r"(?is)\bquanto\s+(?:(?:ha|aveva)\s+(?:preso|percepito|ricevuto|guadagnato|"
     r"incassato)|(?:e|è)\s+stat[oa]\s+pagat[oa]|(?:hanno|abbiamo)\s+pagato|"
@@ -431,8 +450,15 @@ _CANONICAL_TERM_GROUPS: dict[str, frozenset[str]] = {
     "maturations": frozenset("maturazione maturazioni ratei".split()),
     "payroll": frozenset(
         "paga paghe payroll payrolls busta buste cedolino cedolini stipendio stipendi "
-        "retribuzione retribuzioni netto netti".split()
+        "retribuzione retribuzioni netto netti guadagna guadagnano".split()
     ),
+    "payroll_comparison": frozenset(
+        "confronta confronto compara comparazione classifica ranking graduatoria top".split()
+    ),
+    "maximum_value": frozenset("massimo massima maggiore maggior più alto alta".split()),
+    "minimum_value": frozenset("minimo minima minore meno basso bassa".split()),
+    "average_value": frozenset("media medio average".split()),
+    "latest_record": frozenset("ultimo ultima recenti recente".split()),
     "time_access": frozenset("time timbratura timbrature presenze timestamp timestamps".split()),
     "access_roles": frozenset("accesso permessi role roles ruolo".split()),
     "notifications": frozenset("notifica notifiche notification notifications".split()),
@@ -556,6 +582,8 @@ def is_operational_hr_request(request: str) -> bool:
         return True
     if is_payroll_presence_request(request):
         return True
+    if is_payroll_comparison_request(request):
+        return True
     if _PAYROLL_TERM.search(request) is not None:
         return True
     if (
@@ -602,6 +630,47 @@ def is_operational_hr_request(request: str) -> bool:
         _OPERATIONAL_HR_OBJECT.search(request) is not None
         and _OPERATIONAL_HR_ACTION.search(request) is not None
     )
+
+
+def is_payroll_comparison_request(request: str) -> bool:
+    """Recognize bounded workforce payroll analytics without requiring a person target."""
+
+    return _PAYROLL_COMPARISON.search(request) is not None
+
+
+def payroll_comparison_parameters(request: str, *, today: date) -> dict[str, object]:
+    """Derive closed comparison semantics locally; identities never reach the planner."""
+
+    if not is_payroll_comparison_request(request):
+        raise HrRequestInputError("request is not a payroll comparison")
+    explicit_limit = _PAYROLL_COMPARISON_LIMIT.search(request)
+    if _PAYROLL_COMPARISON_AVERAGE.search(request) is not None:
+        analysis = "average"
+        limit = 1
+    elif _PAYROLL_COMPARISON_MINIMUM.search(request) is not None:
+        analysis = "minimum"
+        limit = 1
+    elif _PAYROLL_COMPARISON_RANKING.search(request) is not None:
+        analysis = "ranking"
+        limit = 10
+    elif explicit_limit is not None:
+        analysis = "ranking"
+        limit = int(explicit_limit.group("limit"))
+    else:
+        analysis = "maximum"
+        limit = 1
+    period = local_payroll_presence_period(request, today=today)
+    parameters: dict[str, object] = {
+        "analysis": analysis,
+        "limit": limit,
+        "status": _requested_status(request),
+        "include_net": True,
+    }
+    if period is None:
+        parameters["latest_paid"] = True
+    else:
+        parameters["year"], parameters["month"] = period
+    return parameters
 
 
 def _requested_status(request: str) -> Literal["active", "inactive", "all"]:
@@ -895,6 +964,16 @@ def parse_local_operational_intent(
                 clarification=clarification,
             ),
             target_query=target_query,
+        )
+
+    if is_payroll_comparison_request(text):
+        return LocalOperationalIntent(
+            _local_envelope(
+                "EMP-PAY-002",
+                action_class=ActionClass.READ,
+                sensitivity=Sensitivity.HIGH,
+                parameters=payroll_comparison_parameters(text, today=today),
+            )
         )
 
     colloquial_pay = _COLLOQUIAL_PAY_REQUEST.search(text) is not None
@@ -1321,10 +1400,13 @@ def normalize_hr_intent(intent: IntentEnvelope, request: str, *, today: date) ->
             updates["date_from"], updates["date_to"] = interval
 
     if intent.function_id == "EMP-PAY-002":
-        period = local_payroll_presence_period(request, today=today)
-        if period is not None:
-            year, month = period
-            updates["parameters"] = {"year": year, "month": month}
+        if is_payroll_comparison_request(request):
+            updates["parameters"] = payroll_comparison_parameters(request, today=today)
+        else:
+            period = local_payroll_presence_period(request, today=today)
+            if period is not None:
+                year, month = period
+                updates["parameters"] = {"year": year, "month": month}
 
     if intent.function_id == "EMP-PAY-001" and not any(
         key in intent.parameters for key in ("year", "month", "latest_paid")
@@ -1419,6 +1501,57 @@ class SeniorHrPresenter:
             )
         return "Il team dell'hotel", description
 
+    def payroll_comparison(
+        self,
+        *,
+        analysis: Literal["maximum", "minimum", "ranking", "average"],
+        scanned: int,
+        with_net: int,
+        year: int | None,
+        month: int | None,
+    ) -> tuple[str, str]:
+        """Present a complete local payroll comparison in a natural HR voice."""
+
+        period = (
+            f"{month:02d}/{year}"
+            if month is not None and year is not None
+            else "l'ultimo cedolino netto disponibile per ciascun dipendente"
+        )
+        if self.profile is not None and self.profile.language == "en":
+            label = {
+                "maximum": "Highest net payroll",
+                "minimum": "Lowest net payroll",
+                "ranking": "Net payroll ranking",
+                "average": "Average net payroll",
+            }[analysis]
+            return (
+                label,
+                f"I checked {period} for the complete authorized roster: "
+                f"{with_net} comparable payrolls across {scanned} employees.",
+            )
+        label = {
+            "maximum": "Netto più alto",
+            "minimum": "Netto più basso",
+            "ranking": "Classifica degli ultimi netti",
+            "average": "Media degli ultimi netti",
+        }[analysis]
+        lead = (
+            "Certo — "
+            if self.profile is None or self.profile.tone in {"friendly", "empathetic"}
+            else ""
+        )
+        description = (
+            f"{lead}ho controllato {period} direttamente su Dipendenti in Cloud per "
+            f"l'intero elenco autorizzato: **{with_net} cedolini confrontabili su "
+            f"{scanned} dipendenti analizzati**."
+        )
+        if self.profile is not None and self.profile.verbosity == "detailed":
+            description += (
+                " Il confronto usa il netto esposto dalla risposta payroll verificata; "
+                "i record senza un netto disponibile non entrano nel calcolo."
+            )
+        return label, description
+
     def operational_status(self, operational: bool) -> tuple[str, str]:
         if self.profile is None:
             return "Stato BH-DiC", "Stato operativo redatto."
@@ -1490,10 +1623,12 @@ __all__ = [
     "SeniorHrPresenter",
     "is_employee_aggregate_request",
     "is_minimized_hr_router_request",
+    "is_payroll_comparison_request",
     "is_payroll_presence_request",
     "local_contract_expiry_fallback_interval",
     "local_employee_search_query",
     "local_payroll_presence_period",
     "minimize_hr_router_request",
     "normalize_hr_intent",
+    "payroll_comparison_parameters",
 ]

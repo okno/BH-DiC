@@ -493,7 +493,9 @@ async def test_verified_session_callback_runs_only_after_attested_success() -> N
 
 
 @pytest.mark.asyncio
-async def test_failed_read_never_notifies_verified_session_callback() -> None:
+async def test_failed_read_logs_closed_operation_and_never_notifies_verified_session_callback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     callback = AsyncMock()
     adapter, _ = _adapter(verified_session_callback=callback)
     adapter._auth = _auth()
@@ -501,10 +503,16 @@ async def test_failed_read_never_notifies_verified_session_callback() -> None:
         list=AsyncMock(side_effect=DicUiChangedError("private-read-failure"))
     )
 
-    with pytest.raises(DicUiChangedError, match="private-read-failure"):
-        await adapter.list_employees(EmployeeListQuery())
+    with caplog.at_level("WARNING", logger="bh_dic.browser.adapter"):
+        with pytest.raises(DicUiChangedError, match="private-read-failure"):
+            await adapter.list_employees(EmployeeListQuery())
 
     callback.assert_not_awaited()
+    record = next(record for record in caplog.records if record.message == "dic_read_failed")
+    assert record.event_type == "dic.read_failed"
+    assert record.operation == "employees.list"
+    assert record.exception_type == "DicUiChangedError"
+    assert "private-read-failure" not in caplog.text
 
 
 @pytest.mark.asyncio

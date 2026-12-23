@@ -42,6 +42,9 @@ _READ_FAMILIES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
     ("employee_summary", frozenset({"employee_summary"}), frozenset({"EMP-READ-002"})),
     ("headcount", frozenset({"employee_headcount"}), frozenset({"EMP-READ-001"})),
 )
+_PAYROLL_COMPARISON_MARKERS = frozenset(
+    {"payroll_comparison", "maximum_value", "minimum_value", "average_value"}
+)
 
 _SAFE_GENERIC_EMPLOYEE_READS = frozenset({"EMP-READ-001", "EMP-READ-002", "EMP-SEARCH-001"})
 _WRITE_MARKERS = frozenset(
@@ -110,6 +113,8 @@ def safe_provider_failure_fallback(
         return None
     functions = scope.function_ids
     if functions and functions.issubset({"EMP-PAY-001", "EMP-PAY-002"}):
+        if not terms.isdisjoint(_PAYROLL_COMPARISON_MARKERS):
+            return SafeRoutingFallback("EMP-PAY-002")
         return SafeRoutingFallback(
             "EMP-PAY-001",
             "Indica il nome o l'Employee ID e il mese della busta paga da consultare.",

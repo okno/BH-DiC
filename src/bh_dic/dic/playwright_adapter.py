@@ -204,7 +204,20 @@ class PlaywrightDicAdapter:
             await self._notify_verified_session()
             return result
 
-        return await self._coordinator.run_read(name, "dic-browser", authenticated_operation)
+        try:
+            return await self._coordinator.run_read(name, "dic-browser", authenticated_operation)
+        except asyncio.CancelledError:
+            raise
+        except (DicError, TimeoutError, ConnectionError) as exc:
+            logger.warning(
+                "dic_read_failed",
+                extra={
+                    "event_type": "dic.read_failed",
+                    "operation": name,
+                    "exception_type": type(exc).__name__,
+                },
+            )
+            raise
 
     async def _notify_verified_session(self) -> None:
         callback = self._verified_session_callback

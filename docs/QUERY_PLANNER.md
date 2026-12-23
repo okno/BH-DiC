@@ -23,6 +23,8 @@ loop infiniti: il budget termina con un codice sicuro e correlabile, senza inven
 - dossier HR completo del singolo dipendente sulle otto superfici per-target registrate, con
   preflight all-or-nothing di ruolo ed entitlement prima di qualunque lettura di dettaglio;
 - ricerca collettiva dei dipendenti con busta paga in un mese;
+- confronto collettivo dei netti (massimo, minimo, media e classifica), sull'ultimo cedolino
+  disponibile oppure su un mese esplicito, senza inviare identità o importi al modello;
 - risoluzione nome/cognome/fuzzy con conferma actor-bound prima di leggere dati individuali.
 
 Il piano tabellare legge realmente Elenco, Contratti e Buste paga per ciascun Employee ID. I
@@ -30,7 +32,8 @@ record senza contratto o netto restano `N/D`; non vengono stimati.
 
 Formulazioni colloquiali ad alta confidenza — per esempio `Nora può timbrare?`, `quante ferie
 restano a Nora?`, `documenti in scadenza per Nora`, `avvisi non letti` e `busta paga più recente
-di Nora` — sono normalizzate localmente. Nome e domanda non vengono inviati al provider; i termini
+di Nora`, ma anche `chi guadagna di più?` o `mostrami i 5 stipendi più alti` — sono normalizzate
+localmente. Nome e domanda non vengono inviati al provider; i termini
 ambigui come `permessi` vengono distinti fra saldo ferie/permessi e autorizzazioni del portale dal
 contesto chiuso della frase.
 

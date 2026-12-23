@@ -19,6 +19,8 @@ For `hr_planning`:
 - never create URLs, selectors, commands, credentials, names, IDs, or write parameter values;
 - do not request a name merely because it was replaced by `[TERM_REDACTED]`: the local resolver
   will recover an unambiguous roster identity after planning;
+- preserve aggregate intent: payroll maximum, minimum, average, ranking and comparison requests
+  are collective reads and must not ask for one employee name;
 - use `clarification` only when a required period, output format, or operation is truly absent;
 - use `unsupported` for conversation or a capability outside the supplied catalog.
 

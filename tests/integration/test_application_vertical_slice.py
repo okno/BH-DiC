@@ -2282,6 +2282,79 @@ async def test_collective_payroll_question_uses_local_plan_without_provider() ->
 
 
 @pytest.mark.asyncio
+async def test_collective_latest_net_comparison_scans_every_employee_without_provider() -> None:
+    router = FailingRouter(IntentProviderError("provider must not be called"))
+    adapter = MockDicAdapter()
+    first = adapter._items["EMP-SYNTH-001"].model_copy(
+        update={
+            "display_name": SecretStr("Alice Example"),
+            "display_name_redacted": "Alice Example",
+            "first_name": SecretStr("Alice"),
+            "last_name": SecretStr("Example"),
+        }
+    )
+    second = first.model_copy(
+        update={
+            "employee_id": "EMP-SYNTH-002",
+            "display_name": SecretStr("Bob Sample"),
+            "display_name_redacted": "Bob Sample",
+            "first_name": SecretStr("Bob"),
+            "last_name": SecretStr("Sample"),
+        }
+    )
+    adapter._items[first.employee_id] = first
+    adapter._items[second.employee_id] = second
+    adapter._payrolls[first.employee_id] = [
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-FIRST",
+            employee_id=first.employee_id,
+            year=2026,
+            month=7,
+            net_cents=180_050,
+            published_at="2026-08-01",
+        )
+    ]
+    adapter._payrolls[second.employee_id] = [
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-SECOND-OLD",
+            employee_id=second.employee_id,
+            year=2026,
+            month=6,
+            net_cents=170_000,
+            published_at="2026-07-01",
+        ),
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-SECOND-LATEST",
+            employee_id=second.employee_id,
+            year=2026,
+            month=7,
+            net_cents=245_075,
+            published_at="2026-08-01",
+        ),
+    ]
+    coordinator, adapter, _ = await coordinator_for(
+        router,  # type: ignore[arg-type]
+        adapter_override=adapter,
+        today_provider=lambda: date(2026, 8, 21),
+    )
+    try:
+        result = await coordinator.ask(
+            actor(LogicalRole.HR_READ),
+            "chi guadagna di piu?",
+        )
+    finally:
+        await adapter.close()
+
+    assert router.calls == 0
+    assert result.title == "Netto più alto"
+    assert "2 cedolini confrontabili su 2 dipendenti analizzati" in result.description
+    assert len(result.fields) == 1
+    assert result.fields[0].name == "Bob Sample · ID EMP-SYNTH-002"
+    assert "€ 2.450,75" in result.fields[0].value
+    assert "periodo: 07/2026" in result.fields[0].value
+
+
+@pytest.mark.asyncio
 async def test_write_preview_does_not_mutate_and_confirmation_executes_once() -> None:
     router = FixedRouter(
         IntentEnvelope(
