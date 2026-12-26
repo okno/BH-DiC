@@ -196,9 +196,12 @@ DEFAULT_SELECTORS = SelectorRegistry(
         ),
         "row.account_state": (css("[data-field='account-state']"),),
         "row.employee_state": (css("[data-field='employee-state']"),),
-        "summary.profile_items": (css("dic-employee-summary-profile-form dic-form-builder-item"),),
-        "summary.profile_label": (css("label"),),
-        "summary.profile_control": (css("input, textarea"),),
+        "summary.profile_items": (
+            css("dic-employee-summary-profile-form dic-form-builder-item"),
+            css("dic-employee-summary-profile-view tr"),
+        ),
+        "summary.profile_label": (css("label"), css("td:first-child")),
+        "summary.profile_control": (css("input, textarea"), css("td:nth-child(2)")),
         "summary.profile_entity": (css("dic-entity-selector"),),
         "summary.first_name": (
             label("Nome", exact=True),

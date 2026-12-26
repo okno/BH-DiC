@@ -107,7 +107,7 @@ TOOL_CATALOG: tuple[IntentTool, ...] = (
     ),
     IntentTool(
         "find_employees_with_payroll",
-        "Trova i dipendenti con una busta paga disponibile in uno specifico mese e anno.",
+        "Analizza disponibilità e netti delle buste paga su un insieme di dipendenti.",
         ("EMP-PAY-002",),
         ActionClass.READ,
         "find_employees_with_payroll",

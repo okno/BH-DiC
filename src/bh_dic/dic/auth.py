@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Protocol, cast
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from pydantic import JsonValue
@@ -38,7 +39,8 @@ from bh_dic.dic.pages import (
     PageLike,
 )
 from bh_dic.dic.session_vault import FernetSessionVault
-from bh_dic.dic.tenant_attestation import ResponseEventSource, TenantResponseCapture
+
+logger = logging.getLogger("bh_dic.browser.auth")
 
 _DIC_ORIGIN = "https://secure.dipendentincloud.it"
 _TEAMSYSTEM_ORIGIN = "https://identity.teamsystem.com"
@@ -262,7 +264,12 @@ class PlaywrightAuthenticator:
             raise DicConfigurationError("login_timeout_ms must be between 5000 and 300000")
         self.page = page
         self.login_page = LoginPage(page, base_url, timeout_ms=login_timeout_ms)
-        self.employees_page = EmployeesListPage(page, base_url, timeout_ms=login_timeout_ms)
+        self.employees_page = EmployeesListPage(
+            page,
+            base_url,
+            timeout_ms=login_timeout_ms,
+            expected_tenant_id=expected_tenant_id,
+        )
         self.expected_tenant_id = expected_tenant_id
         self._clock = clock
         self._monotonic = monotonic
@@ -359,82 +366,29 @@ class PlaywrightAuthenticator:
             raise DicAuthenticationError("DIC session probe reached an unexpected route")
         return True
 
-    async def _wait_for_authenticated_marker(self, *, deadline: float) -> bool:
-        stage = DicAuthStage.SESSION_PROBE
-        while True:
-            self._raise_if_deadline_reached(deadline, stage)
-            if not self._session_probe_is_on_target_route():
-                return False
-            try:
-                marker = await self._candidate_visible(
-                    "auth.authenticated",
-                    stage,
-                    deadline=deadline,
-                    allow_multiple=True,
-                )
-            except _AuthProbePending:
-                marker = None
-            if marker is not None:
-                self._raise_if_deadline_reached(deadline, stage)
-                if not self._session_probe_is_on_target_route():
-                    return False
-                return True
-            remaining = deadline - self._monotonic()
-            if remaining <= 0:
-                raise DicAuthUiChangedError(stage)
-            await self._sleep(min(_AUTH_POLL_SECONDS, remaining))
-
     async def _probe_authenticated_session(self) -> bool:
         if self.expected_tenant_id is None:
             raise DicConfigurationError("expected DIC tenant is not configured")
 
-        # Cancel and drain requests owned by the previous document before installing
-        # the attestation listener. Otherwise a late company response could attest
-        # the new fixed-route probe.
+        probe_deadline = self._control_deadline()
+        remaining = probe_deadline - self._monotonic()
+        if remaining <= 0:
+            raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
         try:
-            await self.page.goto(
-                "about:blank",
-                wait_until="domcontentloaded",
-                timeout=self.login_page.timeout_ms,
+            attested = await asyncio.wait_for(
+                self.employees_page.attest_authenticated_tenant(),
+                timeout=remaining,
             )
-            await self.page.wait_for_load_state(
-                "domcontentloaded", timeout=self.login_page.timeout_ms
-            )
-            await asyncio.sleep(0)
+        except DicSessionExpiredError:
+            return False
+        except DicAuthorizationError:
+            raise
         except Exception:
-            raise DicAuthenticationError("DIC session probe reset failed") from None
-        if self.page.url != "about:blank":
-            raise DicAuthenticationError("DIC session probe reset reached an unexpected route")
-
-        event_source = cast(ResponseEventSource, self.page)
-        with TenantResponseCapture(event_source) as capture:
-            probe_deadline = self._control_deadline()
-            remaining = probe_deadline - self._monotonic()
-            if remaining <= 0:
-                raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
-            try:
-                await asyncio.wait_for(
-                    self.employees_page.navigate(),
-                    timeout=remaining,
-                )
-            except Exception:
-                raise DicAuthenticationError("DIC session probe navigation failed") from None
-
-            if not await self._wait_for_authenticated_marker(deadline=probe_deadline):
+            if not self._session_probe_is_on_target_route():
                 return False
-            remaining = probe_deadline - self._monotonic()
-            if remaining <= 0:
-                raise DicAuthUiChangedError(DicAuthStage.SESSION_PROBE)
-            try:
-                await asyncio.wait_for(
-                    capture.attest(
-                        self.expected_tenant_id,
-                        timeout_ms=remaining * 1_000,
-                    ),
-                    timeout=remaining,
-                )
-            except TimeoutError:
-                raise DicAuthenticationError("DIC session probe timed out") from None
+            raise DicAuthenticationError("DIC session probe response unavailable") from None
+        if not attested or not self._session_probe_is_on_target_route():
+            return False
         return True
 
     async def _candidate_visible(
@@ -1216,9 +1170,18 @@ class DicSessionManager:
 
     def load_session(self) -> StoredBrowserSession | None:
         try:
-            return self.vault.load()
+            session = self.vault.load()
         except DicSessionExpiredError:
+            logger.warning(
+                "dic_session_restore_state",
+                extra={"reason": "SESSION_EXPIRED"},
+            )
             return None
+        logger.info(
+            "dic_session_restore_state",
+            extra={"reason": "SESSION_MISSING" if session is None else "SESSION_RESTORED"},
+        )
+        return session
 
     def load_storage_state(self) -> dict[str, JsonValue] | None:
         """Compatibility helper for callers that need only Playwright storage_state."""

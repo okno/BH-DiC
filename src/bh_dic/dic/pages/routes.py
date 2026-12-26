@@ -512,6 +512,34 @@ class EmployeesListPage(BaseDicPage):
             employee_state=_employee_state(await self.read_text("row.employee_state", root=row)),
         )
 
+    async def attest_authenticated_tenant(self) -> bool:
+        """Attest a restored session from the UI's authorized employee-list response."""
+
+        if self.expected_tenant_id is None:
+            raise DicConfigurationError("expected employee tenant is not configured")
+        await self._reset_response_generation()
+        expected = EmployeeListQuery(
+            employee_filter=EmployeeFilter.ACTIVE,
+            sort_by="name",
+            sort_direction=SortDirection.ASC,
+            page=1,
+            page_size=EMPLOYEE_LIST_PAGE_SIZE,
+        )
+        with EmployeeListResponseCapture(self.page) as capture:
+            mark = capture.mark()
+            await self.navigate()
+            self._assert_exact_route()
+            response = await capture.wait_for(
+                expected,
+                after_sequence=mark,
+                timeout_ms=self.timeout_ms,
+            )
+            result = await self._validated_result(response, expected)
+        # A non-empty validated response proves both authenticated API access and
+        # the configured company id. An empty tenant has no per-record company id
+        # to attest and therefore remains fail-closed.
+        return bool(result.items)
+
     async def list(self, query: EmployeeListQuery) -> EmployeeListResult:
         if query.sort_by not in {"name", "contract"}:
             raise DicUiChangedError("requested employee sort is not live-verified")

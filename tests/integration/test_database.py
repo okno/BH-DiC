@@ -4,6 +4,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from sqlalchemy.engine import URL
 from bh_dic.audit.models import AuditEventInput, AuditOutcome
 from bh_dic.audit.service import AuditService
 from bh_dic.database.engine import Database
-from bh_dic.database.migrations import run_migrations_async
+from bh_dic.database.migrations import _resolve_migration_root, run_migrations_async
 from bh_dic.database.models import AuditChainState, AuditEvent, Base
 
 EXPECTED_TABLES = {
@@ -61,6 +62,40 @@ PENDING_ACTION_COLUMNS = {
 
 def sqlite_url(path: Path) -> str:
     return URL.create("sqlite+aiosqlite", database=str(path)).render_as_string(hide_password=False)
+
+
+def test_installed_migration_root_is_used_outside_a_source_checkout(tmp_path: Path) -> None:
+    installed = tmp_path / "share" / "bh-dic" / "migrations"
+    for relative in (
+        "alembic.ini",
+        "env.py",
+        "script.py.mako",
+        "versions/0001_foundation.py",
+        "versions/0002_model_usage.py",
+    ):
+        path = installed / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# synthetic\n", encoding="utf-8")
+
+    resolved = _resolve_migration_root(tmp_path / "missing-source", installed)
+
+    assert resolved == installed.resolve()
+
+
+def test_wheel_declares_all_migration_resources() -> None:
+    root = Path(__file__).resolve().parents[2]
+    configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    data_files = configuration["tool"]["setuptools"]["data-files"]
+    declared = {item for files in data_files.values() for item in files}
+    expected = {
+        "migrations/alembic.ini",
+        "migrations/env.py",
+        "migrations/script.py.mako",
+        "migrations/versions/0001_foundation.py",
+        "migrations/versions/0002_model_usage.py",
+    }
+
+    assert expected <= declared
 
 
 @pytest.mark.integration

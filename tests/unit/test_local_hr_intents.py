@@ -44,6 +44,9 @@ TODAY = date(2026, 8, 20)
         ("genera excel contratti in scadenza il prossimo mese", "EMP-EXPORT-001"),
         ("quali dipendenti hanno una busta paga a luglio?", "EMP-PAY-002"),
         ("fammi la lista di chi ha il cedolino di dicembre 2025", "EMP-PAY-002"),
+        ("chi guadagna di più?", "EMP-PAY-002"),
+        ("chi ha lo stipendio netto più alto?", "EMP-PAY-002"),
+        ("fammi una classifica degli ultimi stipendi netti", "EMP-PAY-002"),
         ("qual è lo stipendio netto di Nora del mese di luglio?", "EMP-PAY-001"),
         ("Quanto ha preso Nora a giugno?", "EMP-PAY-001"),
         ("mostra il cedolino di Nora di giugno", "EMP-PAY-001"),
@@ -346,6 +349,42 @@ def test_colloquial_payroll_questions_keep_identity_local(message: str) -> None:
     assert parsed.target_query == "Nora"
     assert parsed.envelope.parameters == {"year": 2026, "month": 6, "include_net": True}
     assert is_operational_hr_request(message)
+
+
+@pytest.mark.parametrize(
+    ("message", "analysis", "limit"),
+    [
+        ("chi guadagna di più?", "maximum", 1),
+        ("chi ha lo stipendio netto più basso?", "minimum", 1),
+        ("fammi una classifica degli ultimi stipendi netti", "ranking", 10),
+        ("qual è la media degli stipendi netti?", "average", 1),
+        ("chi ha preso meno?", "minimum", 1),
+        ("chi ha ricevuto di più?", "maximum", 1),
+        ("chi è stato pagato di più?", "maximum", 1),
+        ("qual è il dipendente che prende di più?", "maximum", 1),
+        ("mostrami i 5 stipendi più alti", "ranking", 5),
+        ("chi ha guadagnato di più?", "maximum", 1),
+    ],
+)
+def test_collective_payroll_comparisons_never_ask_for_an_employee(
+    message: str,
+    analysis: str,
+    limit: int,
+) -> None:
+    parsed = parse_local_operational_intent(message, today=TODAY)
+
+    assert parsed is not None
+    assert parsed.envelope.function_id == "EMP-PAY-002"
+    assert parsed.target_query is None
+    assert parsed.envelope.employee_id is None
+    assert parsed.envelope.requires_clarification is False
+    assert parsed.envelope.parameters == {
+        "analysis": analysis,
+        "limit": limit,
+        "status": "all",
+        "include_net": True,
+        "latest_paid": True,
+    }
 
 
 @pytest.mark.parametrize(
