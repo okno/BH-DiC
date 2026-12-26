@@ -364,6 +364,8 @@ class BHApplicationCoordinator(InteractionCoordinator):
             safe_failure_fallback = safe_provider_failure_fallback(
                 provider_scope,
                 provider_request,
+                local_search_query=local_search_query,
+                allow_generic=self._model_provider == "bridge",
             )
             if "EMP-CONTRACT-001" in visible:
                 contract_expiry_fallback_interval = local_contract_expiry_fallback_interval(
@@ -452,6 +454,31 @@ class BHApplicationCoordinator(InteractionCoordinator):
                 if not safe_failure_recovery or (
                     contract_expiry_fallback_interval is None and safe_failure_fallback is None
                 ):
+                    if self._model_provider == "bridge":
+                        if is_operational_hr_request(normalized_request):
+                            result = InteractionResult(
+                                title="Richiesta HR ricevuta",
+                                description=(
+                                    "Ho riconosciuto una richiesta operativa HR, ma il planner "
+                                    "conversazionale non è raggiungibile. Provo a gestirla con "
+                                    "le rotte locali; indica, se manca, la persona o il periodo "
+                                    "richiesto. Nessun dato è stato inventato."
+                                ),
+                                correlation_id=correlation_id,
+                                success=False,
+                            )
+                        else:
+                            result = InteractionResult(
+                                title="Conversazione HR",
+                                description=(
+                                    "Posso aiutarti con ferie, contratti, buste paga e dati "
+                                    "dei dipendenti. Dimmi pure cosa vuoi verificare."
+                                ),
+                                correlation_id=correlation_id,
+                                success=False,
+                                public_hr_fallback=True,
+                            )
+                        return await self._with_request_usage(result, correlation_id)
                     result = InteractionResult(
                         title="Interpretazione AI non completata",
                         description=(

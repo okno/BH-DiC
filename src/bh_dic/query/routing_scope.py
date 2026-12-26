@@ -105,6 +105,9 @@ def narrow_provider_routing_scope(
 def safe_provider_failure_fallback(
     scope: ProviderRoutingScope,
     minimized_request: str,
+    *,
+    local_search_query: str | None = None,
+    allow_generic: bool = False,
 ) -> SafeRoutingFallback | None:
     """Recover only closed read families; never infer a mutation after provider failure."""
 
@@ -133,6 +136,18 @@ def safe_provider_failure_fallback(
             return SafeRoutingFallback(function_id, target_reads[function_id])
         if function_id == "EMP-NOTIF-001":
             return SafeRoutingFallback(function_id)
+    # A bridge outage must never turn a recoverable local search into a generic AI error.
+    # The query itself was extracted before minimization and is still held only in memory.
+    if allow_generic and local_search_query and "EMP-SEARCH-001" in functions:
+        return SafeRoutingFallback("EMP-SEARCH-001")
+    # Keep the conversation useful when the bridge is down, while remaining fail-closed:
+    # this asks for the missing HR target instead of guessing a person or executing a read.
+    if allow_generic and scope.family == "generic_employee_read" and functions:
+        return SafeRoutingFallback(
+            "EMP-READ-001",
+            "Ho capito che la richiesta riguarda l'organico. Dimmi se vuoi il totale, l'elenco "
+            "dei dipendenti oppure il nome/Employee ID della persona da consultare.",
+        )
     return None
 
 

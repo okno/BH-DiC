@@ -121,3 +121,30 @@ def test_write_markers_never_receive_a_local_failure_fallback() -> None:
     scope = narrow_provider_routing_scope(minimized, VISIBLE)
 
     assert safe_provider_failure_fallback(scope, minimized) is None
+
+
+def test_bridge_outage_keeps_generic_employee_search_local() -> None:
+    minimized, _ = minimize_hr_router_request("Controlla la situazione del personale")
+    scope = narrow_provider_routing_scope(minimized, VISIBLE)
+
+    fallback = safe_provider_failure_fallback(
+        scope,
+        minimized,
+        local_search_query="situazione del personale",
+        allow_generic=True,
+    )
+
+    assert fallback is not None
+    assert fallback.function_id == "EMP-SEARCH-001"
+    assert fallback.clarification is None
+
+
+def test_bridge_outage_uses_human_clarification_instead_of_generic_error() -> None:
+    minimized, _ = minimize_hr_router_request("Analizza la situazione del personale")
+    scope = narrow_provider_routing_scope(minimized, VISIBLE)
+
+    fallback = safe_provider_failure_fallback(scope, minimized, allow_generic=True)
+
+    assert fallback is not None
+    assert fallback.function_id == "EMP-READ-001"
+    assert "organico" in (fallback.clarification or "")

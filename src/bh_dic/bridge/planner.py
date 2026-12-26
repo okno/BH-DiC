@@ -10,9 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, Valida
 from bh_dic.ai.planning import RoutedPlanningDecision
 from bh_dic.bridge.client import JsonlBridgeClient
 from bh_dic.bridge.contracts import BoundedJsonObject
-from bh_dic.bridge.errors import BridgeError
+from bh_dic.bridge.errors import (
+    BackendUnavailableError,
+    BridgeDeadlineExceeded,
+    BridgeError,
+    BridgeOverloadedError,
+)
 from bh_dic.hr_assistant import is_minimized_hr_router_request
-from bh_dic.openai.client import IntentProviderError
+from bh_dic.openai.client import IntentProviderError, ProviderFailureKind
 from bh_dic.openai.schemas import RouteMetadata
 from bh_dic.policies.catalog import get_function_spec
 from bh_dic.query.decision import (
@@ -113,12 +118,21 @@ class BridgePlanningRouter:
                 BoundedJsonObject.model_validate(payload.model_dump(mode="json")),
                 timeout_seconds=self._timeout_seconds,
             )
-        except BridgeError:
+        except BridgeError as exc:
+            failure_kind = (
+                ProviderFailureKind.BRIDGE_UNAVAILABLE
+                if isinstance(
+                    exc,
+                    (BackendUnavailableError, BridgeDeadlineExceeded, BridgeOverloadedError),
+                )
+                else ProviderFailureKind.BRIDGE_PROTOCOL_ERROR
+            )
             raise IntentProviderError(
                 "planner bridge request failed",
                 provider="bridge",
                 model=self._configured_model,
                 response_received=False,
+                failure_kind=failure_kind,
             ) from None
         if response.result is None:
             raise IntentProviderError(

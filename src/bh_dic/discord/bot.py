@@ -751,8 +751,8 @@ class BHDiCBot(commands.Bot):
                 },
             )
             await message.reply(
-                "L'assistente HR non è disponibile in questo momento. Riprova tra poco."
-                f"{await self._public_hr_usage_footer(correlation_id)}",
+                self._offline_public_hr_reply(request)
+                + f"{await self._public_hr_usage_footer(correlation_id)}",
                 mention_author=False,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
@@ -783,6 +783,31 @@ class BHDiCBot(commands.Bot):
             f"{response.text}{await self._public_hr_usage_footer(correlation_id)}",
             mention_author=False,
             allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @staticmethod
+    def _offline_public_hr_reply(request: str) -> str:
+        """Keep channel conversation useful when the optional planner bridge is down."""
+
+        lowered = request.casefold()
+        if any(term in lowered for term in ("ferie", "permesso", "assenza", "malattia")):
+            topic = "ferie, permessi e assenze"
+        elif any(term in lowered for term in ("busta", "cedolino", "stipend", "retribuz", "netto")):
+            topic = "buste paga e retribuzioni"
+        elif any(term in lowered for term in ("contratt", "scadenza", "ccnl")):
+            topic = "contratti e scadenze"
+        elif any(
+            term in lowered for term in ("dipendent", "collaborator", "organico", "personale")
+        ):
+            topic = "anagrafica e organico"
+        else:
+            topic = "gestione HR"
+        return (
+            f"Ti seguo: stai parlando di {topic}. In questo momento il planner AI remoto "
+            "non risponde e l'assistente conversazionale non è disponibile, ma il bot "
+            "resta operativo sulle rotte DiC locali. "
+            "Per un dato del sito scrivi la persona, il periodo o l'operazione da eseguire "
+            "e la verifico senza inventare valori."
         )
 
     async def _public_hr_usage_footer(self, correlation_id: str) -> str:
