@@ -56,6 +56,23 @@ def test_bare_resource_employee_reference_is_local() -> None:
 
 
 @pytest.mark.parametrize(
+    ("message", "function_id", "target"),
+    [
+        ("Quanti giorni di ferie ha Pawel?", "EMP-BAL-001", "Pawel"),
+        ("Qual è la situazione di Pawel?", "EMP-READ-002", "Pawel"),
+    ],
+)
+def test_natural_employee_resource_questions_keep_target_local(
+    message: str, function_id: str, target: str
+) -> None:
+    parsed = parse_local_operational_intent(message, today=TODAY)
+
+    assert parsed is not None
+    assert parsed.envelope.function_id == function_id
+    assert parsed.target_query == target
+
+
+@pytest.mark.parametrize(
     ("message", "function_id"),
     [
         ("dimmi il totale dei dipendenti", "EMP-READ-001"),

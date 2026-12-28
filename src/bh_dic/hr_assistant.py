@@ -310,7 +310,8 @@ _PROFILE_TARGET = re.compile(
 )
 _CONVERSATIONAL_PROFILE_TARGET = re.compile(
     r"(?is)^\s*(?:chi\s+(?:e|è)|parlami\s+(?:di|del|della)|"
-    r"cosa\s+sai\s+(?:di|su)|dimmi\s+qualcosa\s+(?:di|su))\s+"
+    r"cosa\s+sai\s+(?:di|su)|dimmi\s+qualcosa\s+(?:di|su)|"
+    r"qual(?:e|i)?\s+è\s+la\s+situazione\s+(?:di|del|della))\s+"
     r"(?:(?:il|la)\s+)?(?:dipend(?:ente|e|ete)\s+|employee\s+)?"
     r"(.+?)[?!.]*\s*$"
 )
@@ -331,6 +332,10 @@ _LEAVE_BALANCE_TARGET = re.compile(
     r"(?is)\b(?:quant[ei]\s+)?(?:ferie|permess\w*)\b.{0,64}?"
     r"\b(?:rest\w*|residu\w*|maturat\w*|disponibil\w*)\b.{0,24}?"
     r"\b(?:a|di|per|da)\s+(.+?)(?=[?!.]|$)"
+)
+_LEAVE_BALANCE_SUBJECT_TARGET = re.compile(
+    r"(?is)\b(?:ferie|quant[ei]\s+giorni\s+(?:di\s+)?permess\w*)\s+"
+    r"(?:ha|hanno|restano|rimangono)\s+(.+?)(?=[?!.]|$)"
 )
 _LEAVE_BALANCE_SUMMARY_TARGET = re.compile(
     r"(?is)\b(?:sald[oi]|bilanc(?:io|i))(?:\s+20\d{2})?\b.{0,48}?"
@@ -666,6 +671,7 @@ def is_operational_hr_request(request: str) -> bool:
         pattern.search(request) is not None
         for pattern in (
             _LEAVE_BALANCE_TARGET,
+            _LEAVE_BALANCE_SUBJECT_TARGET,
             _ROLE_SUBJECT_TARGET,
             _TIME_SUBJECT_TARGET,
             _RESOURCE_FOR_TARGET,
@@ -814,6 +820,7 @@ def _resource_target(request: str) -> str | None:
         _PROFILE_TARGET,
         _CONVERSATIONAL_PROFILE_TARGET,
         _LEAVE_BALANCE_TARGET,
+        _LEAVE_BALANCE_SUBJECT_TARGET,
         _LEAVE_BALANCE_SUMMARY_TARGET,
         _ROLE_SUBJECT_TARGET,
         _TIME_SUBJECT_TARGET,
@@ -1200,6 +1207,10 @@ def parse_local_operational_intent(
         for pattern, function_id, sensitivity in _LOCAL_RESOURCE_TERMS
         if pattern.search(text) is not None
     ]
+    if _LEAVE_BALANCE_SUBJECT_TARGET.search(text) is not None and not any(
+        function_id == "EMP-BAL-001" for function_id, _ in resource_matches
+    ):
+        resource_matches.append(("EMP-BAL-001", Sensitivity.HIGH))
     if (
         _LEAVE_BALANCE_TARGET.search(text) is not None
         or _LEAVE_BALANCE_SUMMARY_TARGET.search(text) is not None
