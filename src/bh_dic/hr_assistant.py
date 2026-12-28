@@ -169,6 +169,17 @@ _COLLOQUIAL_PAY_REQUEST = re.compile(
     r"(?:prende|percepisce|riceve|guadagna|incassa))\b",
     re.IGNORECASE,
 )
+_DIRECT_STIPEND_PAY_REQUEST = re.compile(
+    r"(?i)\b(?:che|qual(?:e|\s+è)|quanto)\s+(?:stipendi?\w*|"
+    r"retribuzion\w*|pag[ae]|nett\w*)\b|"
+    r"\bqual\s+è\s+(?:il|lo|la|un|una)\s+(?:stipendi?\w*|"
+    r"retribuzion\w*|pag[ae]|nett\w*)\b"
+)
+_DIRECT_PAY_LOOKUP_REQUEST = re.compile(
+    r"(?i)\b(?:controlla|mostra|visualizza|verifica|recupera|dimmi|"
+    r"fammi\s+vedere)\s+(?:la\s+)?(?:paga|stipendi?\w*|"
+    r"retribuzion\w*|nett\w*)\b"
+)
 _PAYROLL_COMPARISON = re.compile(
     r"(?ix)\b(?:"
     r"(?:chi|qual(?:e)?|quanto)\b.{0,56}\b(?:guadagn\w*|pres[oa]|prend\w*|percep\w*|"
@@ -198,9 +209,30 @@ _COLLOQUIAL_PAY_TARGET = re.compile(
     r"(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|"
     r"agosto|settembre|ottobre|novembre|dicembre)\b|\s+(?:nel|del)\s+20\d{2}\b|[?!.]|$)"
 )
+_SUBJECT_FIRST_COLLOQUIAL_PAY_TARGET = re.compile(
+    r"(?is)^\s*(.+?)\s+quanto\s+(?:(?:ha|aveva)\s+"
+    r"(?:preso|percepito|ricevuto|guadagnato|incassato)|(?:prende|percepisce|riceve|"
+    r"guadagna|incassa))\s+(?:(?:di\s+)?nett[oa]\s+)?"
+    r"(?=a\s+(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|"
+    r"ottobre|novembre|dicembre)\b|nel\s+mese\s+di\s+|nel\s+20\d{2}\b|[?!.]|$)"
+    r"(?:.*?)(?=\s+(?:a|di|nel|per)\s+(?:mese\s+)?(?:di\s+)?(?:gennaio|febbraio|"
+    r"marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\b|"
+    r"\s+(?:nel|del)\s+20\d{2}\b|[?!.]|$)"
+)
+_DIRECT_STIPEND_PAY_TARGET = re.compile(
+    r"(?is)\b(?:che|qual(?:e|\s+è)|quanto)\s+(?:stipendi?\w*|"
+    r"retribuzion\w*|pag[ae]|nett\w*)\s+"
+    r"(?:(?:il|lo|la|un|una)\s+)?"
+    r"(?:(?:nett\w*|mensil\w*)\s+)?"
+    r"(?:ha|prende|percepisce|riceve|guadagna|incassa|corrisponde)\s+"
+    r"(?:il\s+dipendente\s+|la\s+dipendente\s+|il\s+|la\s+)?(.+?)"
+    r"(?=\s+(?:(?:a|di|nel|per)\s+(?:(?:mese\s+)?(?:di\s+)?)?)?"
+    r"(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|"
+    r"novembre|dicembre)\b|\s+(?:nel|del)\s+20\d{2}\b|[?!.]|$)"
+)
 _NET_PAY_TARGET = re.compile(
     r"(?is)\b(?:(?:stipendi\w*|retribuzion\w*)(?:\s+nett\w*)?|"
-    r"paga\s+nett\w*|nett\w*)\s+"
+    r"paga(?:\s+nett\w*)?|nett\w*)\s+"
     r"(?:(?:di|del|della|per)\s+)?(?:il\s+dipendente\s+|la\s+dipendente\s+)?"
     r"(.+?)(?=\s+(?:del\s+)?mese\b|\s+(?:a|di|per)\s+(?:gennaio|febbraio|marzo|aprile|"
     r"maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\b|[?!.]|$)"
@@ -328,13 +360,19 @@ _MATURATION_SUBJECT_TARGET = re.compile(
     r"\brate[oi]\s+maturat[ei]\s+(?:di|da|per)\s+(.+?)(?=[?!.]|$))"
 )
 _PAYROLL_DOCUMENT_TARGET = re.compile(
-    r"(?is)\b(?:bust[ae](?:\s+pag[ae])?|cedolin[oi])\s+"
+    r"(?is)\b(?:bust[ae](?:\s+pag[ae])?|cedolin[oi]|pag[ae]|stipendi?\w*|"
+    r"retribuzion\w*)\s+"
     r"(?:(?:pi[uù]\s+recente|pi[uù]\s+nuov[oa]|ultim[oa])\s+)?"
     r"(?:(?:di|del|della|per)\s+)?"
     r"(?:il\s+dipendente\s+|la\s+dipendente\s+|dipendente\s+)?"
     r"(.+?)(?=\s+(?:(?:a|di|nel|per)\s+(?:(?:mese\s+)?(?:di\s+)?)?)?"
     r"(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|"
     r"novembre|dicembre)\b|\s+(?:nel|del)\s+20\d{2}\b|[?!.]|$)"
+)
+_BARE_RESOURCE_TARGET = re.compile(
+    r"(?is)^\s*(?:document\w*|ruol\w*|permess\w*|contratt\w*|"
+    r"timbratur\w*|maturazion\w*|rate[oi])\s+"
+    r"(?:(?:di|del|della|per|a)\s+)?(.+?)[?!.]*\s*$"
 )
 _GENERIC_TARGET_WORDS = frozenset(
     {
@@ -352,6 +390,11 @@ _RESOURCE_READ_ACTION = re.compile(
     r"chi|che|cosa|apri\w*|verifica\w*|riporta\w*|dammi|cerca\w*|esporta\w*|"
     r"trova\w*|fammi\s+vedere)\b",
     re.IGNORECASE,
+)
+_CASUAL_CHAT_REQUEST = re.compile(
+    r"(?i)^\s*(?:(?:ehi|hey|ciao|salve|buongiorno|buonasera|buonanotte|grazie|"
+    r"grazie mille|ok|okay|perfetto|va bene|come stai|come va|tutto bene)[,;:.!?]*"
+    r"(?:\s+(?:bot|assistente|team|a tutti))?)\s*$"
 )
 _MONTH_NUMBER_BY_NAME = {
     "gennaio": 1,
@@ -572,6 +615,12 @@ def is_clock_request(request: str) -> bool:
     return _CLOCK_REQUEST.fullmatch(request.strip()) is not None
 
 
+def is_casual_chat_request(request: str) -> bool:
+    """Return whether a message is obvious small talk that needs no planner call."""
+
+    return _CASUAL_CHAT_REQUEST.fullmatch(request.strip()) is not None
+
+
 def is_operational_hr_request(request: str) -> bool:
     """Recognize requests that should enter the authorized DIC coordinator."""
 
@@ -601,6 +650,8 @@ def is_operational_hr_request(request: str) -> bool:
     if (
         _NET_PAY_REQUEST.search(request) is not None
         or _COLLOQUIAL_PAY_REQUEST.search(request) is not None
+        or _DIRECT_STIPEND_PAY_REQUEST.search(request) is not None
+        or _DIRECT_PAY_LOOKUP_REQUEST.search(request) is not None
     ):
         return True
     if _NOTIFICATION_TERM.search(request) is not None:
@@ -622,6 +673,10 @@ def is_operational_hr_request(request: str) -> bool:
             _CONTRACT_SUBJECT_TARGET,
             _MATURATION_SUBJECT_TARGET,
         )
+    ):
+        return True
+    if _BARE_RESOURCE_TARGET.search(request) is not None and any(
+        pattern.search(request) is not None for pattern, _, _ in _LOCAL_RESOURCE_TERMS
     ):
         return True
     if (
@@ -989,7 +1044,8 @@ def parse_local_operational_intent(
         )
 
     colloquial_pay = _COLLOQUIAL_PAY_REQUEST.search(text) is not None
-    if _NET_PAY_REQUEST.search(text) is not None or colloquial_pay:
+    direct_stipend_pay = _DIRECT_STIPEND_PAY_REQUEST.search(text) is not None
+    if _NET_PAY_REQUEST.search(text) is not None or colloquial_pay or direct_stipend_pay:
         employee_id, _ = _status_target(text)
         latest_paid = (
             re.search(
@@ -1006,13 +1062,25 @@ def parse_local_operational_intent(
                 _LATEST_PAY_TARGET.search(text)
                 if latest_paid
                 else (
-                    _COLLOQUIAL_PAY_TARGET.search(text)
+                    (
+                        _SUBJECT_FIRST_COLLOQUIAL_PAY_TARGET.search(text)
+                        or _COLLOQUIAL_PAY_TARGET.search(text)
+                    )
                     if colloquial_pay
-                    else _NET_PAY_TARGET.search(text)
+                    else (
+                        (_DIRECT_STIPEND_PAY_TARGET.search(text) or _NET_PAY_TARGET.search(text))
+                        if direct_stipend_pay
+                        else _NET_PAY_TARGET.search(text)
+                    )
                 )
             )
             if target is not None:
                 candidate = " ".join(target.group(1).strip(" .,:;!?\"'").split())
+                candidate = re.sub(
+                    r"(?i)^(?:a|di|nel|del|della|per)\s+",
+                    "",
+                    candidate,
+                ).strip()
                 if (
                     candidate
                     and len(candidate) <= 128

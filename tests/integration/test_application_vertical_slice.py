@@ -1594,6 +1594,26 @@ async def test_bridge_channel_chat_never_enters_employee_clarification() -> None
 
 
 @pytest.mark.asyncio
+async def test_bridge_channel_unknown_hr_wording_reaches_planner_before_public_fallback() -> None:
+    router = _operator_router()
+    coordinator, adapter, _ = await coordinator_for(
+        router,
+        model_provider="bridge",
+    )
+    try:
+        result = await coordinator.ask(
+            actor(LogicalRole.HR_READ),
+            "Mi fai il punto sulla situazione del personale questa settimana?",
+        )
+    finally:
+        await adapter.close()
+
+    assert router.request is not None
+    assert not result.public_hr_fallback
+    assert result.success
+
+
+@pytest.mark.asyncio
 async def test_clock_question_is_answered_locally_without_dic_or_bridge() -> None:
     router = _operator_router()
     coordinator, adapter, _ = await coordinator_for(

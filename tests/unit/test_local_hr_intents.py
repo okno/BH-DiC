@@ -22,6 +22,40 @@ def test_clock_questions_are_not_dic_routing(message: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("message", "target", "month"),
+    [
+        ("che stipendio ha Monica?", "Monica", 7),
+        ("che stipendio netto ha Monica a luglio?", "Monica", 7),
+        ("qual è la paga di Monica a giugno?", "Monica", 6),
+        ("Pawel quanto ha ricevuto a giugno?", "Pawel", 6),
+    ],
+)
+def test_natural_payroll_questions_are_local_and_keep_the_employee_target(
+    message: str, target: str, month: int
+) -> None:
+    parsed = parse_local_operational_intent(message, today=date(2026, 8, 20))
+
+    assert parsed is not None
+    assert parsed.envelope.function_id == "EMP-PAY-001"
+    assert parsed.target_query == target
+    assert parsed.envelope.parameters["month"] == month
+    assert is_operational_hr_request(message)
+
+
+def test_direct_pay_lookup_is_operational_even_when_planner_resolves_the_phrase() -> None:
+    message = "controlla la paga di Monica a giugno"
+    assert parse_local_operational_intent(message, today=TODAY) is None
+    assert is_operational_hr_request(message)
+
+
+def test_bare_resource_employee_reference_is_local() -> None:
+    parsed = parse_local_operational_intent("Permessi Nora Esempio", today=TODAY)
+
+    assert parsed is None
+    assert is_operational_hr_request("Permessi Nora Esempio")
+
+
+@pytest.mark.parametrize(
     ("message", "function_id"),
     [
         ("dimmi il totale dei dipendenti", "EMP-READ-001"),

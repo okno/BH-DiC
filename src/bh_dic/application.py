@@ -71,9 +71,9 @@ from bh_dic.files.service import FileService, UploadResolutionError
 from bh_dic.hr_assistant import (
     SeniorHrPresenter,
     is_capabilities_request,
+    is_casual_chat_request,
     is_clock_request,
     is_employee_aggregate_request,
-    is_general_hr_request,
     is_operational_hr_request,
     local_contract_expiry_fallback_interval,
     local_employee_search_query,
@@ -305,14 +305,24 @@ class BHApplicationCoordinator(InteractionCoordinator):
             )
         if is_capabilities_request(normalized_request):
             return await self.capabilities(actor)
-        # In channel mode every harmless, non-operational message is a conversation, not an
-        # employee lookup.  The bridge public responder handles greetings and general HR
-        # guidance; keeping this boundary before context selection also prevents a stale
-        # pending employee target from turning ordinary chat into a DIC clarification.
+        # In channel mode only obvious small talk bypasses the planner. Every other message is
+        # allowed through the closed planner so natural HR wording (including a name or an
+        # unfamiliar request) can be matched to the local DIC catalog instead of being silently
+        # downgraded to the public responder. Identities still remain local and are restored only
+        # after the planner decision.
+        has_explicit_employee_reference = (
+            re.search(
+                r"(?i)\b(?:employee\s*id|id\s+dipendente|dipendente\s+id)\b",
+                normalized_request,
+            )
+            is not None
+        )
         if (
             self._model_provider == "bridge"
-            and not is_operational_hr_request(normalized_request)
-            and not is_general_hr_request(normalized_request)
+            and context_selection is None
+            and pending_target is None
+            and not has_explicit_employee_reference
+            and is_casual_chat_request(normalized_request)
         ):
             result = InteractionResult(
                 title="Conversazione HR",
