@@ -1577,6 +1577,42 @@ async def test_non_operational_tool_failure_uses_public_hr_conversation_fallback
 
 
 @pytest.mark.asyncio
+async def test_bridge_channel_chat_never_enters_employee_clarification() -> None:
+    router = _operator_router()
+    coordinator, adapter, _ = await coordinator_for(
+        router,
+        model_provider="bridge",
+    )
+    try:
+        result = await coordinator.ask(actor(LogicalRole.HR_READ), "Buongiorno")
+    finally:
+        await adapter.close()
+
+    assert result.title == "Conversazione HR"
+    assert result.public_hr_fallback
+    assert router.request is None
+
+
+@pytest.mark.asyncio
+async def test_clock_question_is_answered_locally_without_dic_or_bridge() -> None:
+    router = _operator_router()
+    coordinator, adapter, _ = await coordinator_for(
+        router,
+        model_provider="bridge",
+    )
+    try:
+        result = await coordinator.ask(actor(LogicalRole.HR_READ), "che ore sono?")
+    finally:
+        await adapter.close()
+
+    assert result.title == "Informazione"
+    assert result.success
+    assert result.sensitivity is ResponseSensitivity.PUBLIC_AGGREGATE
+    assert "Sono le **" in result.description
+    assert router.request is None
+
+
+@pytest.mark.asyncio
 async def test_explicit_employee_id_is_restored_only_after_minimized_routing() -> None:
     router = FixedRouter(
         IntentEnvelope(

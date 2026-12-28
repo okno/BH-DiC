@@ -314,6 +314,12 @@ _TIME_SUBJECT_TARGET = re.compile(
     r"(.+?)\s+(?:pu[oò]\s+timbr(?:a|are)|(?:è|e)\s+abilitat[oa]\s+all[ae]\s+"
     r"timbratur\w*)\b"
 )
+_CLOCK_REQUEST = re.compile(
+    r"(?i)^\s*(?:(?:scusa|per\s+favore)[,;:]?\s+)?"
+    r"(?:che\s+ore\s+sono|che\s+ora\s+(?:è|e)|"
+    r"qual(?:\s+è|\s+e)\s+l['\u2019]?ora|"
+    r"mi\s+(?:dici|dice)\s+l['\u2019]?ora)\s*[?!.]*\s*$"
+)
 _CONTRACT_SUBJECT_TARGET = re.compile(
     r"(?is)\b(?:che|qual[ei]?)\s+contratt[oi]\s+(?:ha|hanno)\s+(.+?)(?=[?!.]|$)"
 )
@@ -381,7 +387,7 @@ _STATUS_TARGET = re.compile(
 _MOTIVATION = re.compile(r"(?is)\b(?:motivo|motivazione)\s*[:=-]\s*(.{3,500})$")
 _GENERAL_HR_TOPIC = re.compile(
     r"\b(?:hr|risorse\s+umane|ferie|permess\w*|assen\w*|malattia|maternit[aà]|paternit[aà]|"
-    r"contratt\w*|ccnl|busta\s+paga|cedolin\w*|stipendi\w*|retribuz\w*|"
+    r"contratt\w*|ccnl|busta\s+paga|paga|cedolin\w*|stipendi\w*|retribuz\w*|"
     r"dipend(?:ent\w*|e|ete)|employee\w*|collaborator\w*|personale|staff|lavorator\w*|"
     r"timbratur\w*|presenz\w*|maturazion\w*|colloqui\w*|feedback|onboarding|offboarding|"
     r"smart\s+working)\b",
@@ -558,6 +564,12 @@ def is_general_hr_request(request: str) -> bool:
     """Recognize general HR discussion without treating ordinary channel chat as a command."""
 
     return _GENERAL_HR_TOPIC.search(request) is not None
+
+
+def is_clock_request(request: str) -> bool:
+    """Recognize a harmless clock question before it can enter DIC routing."""
+
+    return _CLOCK_REQUEST.fullmatch(request.strip()) is not None
 
 
 def is_operational_hr_request(request: str) -> bool:

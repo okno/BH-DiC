@@ -5,12 +5,20 @@ from datetime import date
 import pytest
 
 from bh_dic.hr_assistant import (
+    is_clock_request,
     is_general_hr_request,
     is_operational_hr_request,
     parse_local_operational_intent,
 )
 
 TODAY = date(2026, 8, 20)
+
+
+@pytest.mark.parametrize("message", ["che ore sono?", "Scusa, che ora è!", "mi dici l'ora?"])
+def test_clock_questions_are_not_dic_routing(message: str) -> None:
+    assert is_clock_request(message)
+    assert not is_operational_hr_request(message)
+    assert parse_local_operational_intent(message, today=TODAY) is None
 
 
 @pytest.mark.parametrize(

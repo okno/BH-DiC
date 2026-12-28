@@ -621,6 +621,7 @@ async def build_runtime(
             ),
             language_profile=settings.language_profile,
             today_provider=lambda: datetime.now(ZoneInfo(settings.app_timezone)).date(),
+            now_provider=lambda: datetime.now(ZoneInfo(settings.app_timezone)),
             model_usage=model_usage,
             model_provider=configured_model_provider,
             model_name=configured_model_name,

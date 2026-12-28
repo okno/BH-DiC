@@ -71,7 +71,9 @@ from bh_dic.files.service import FileService, UploadResolutionError
 from bh_dic.hr_assistant import (
     SeniorHrPresenter,
     is_capabilities_request,
+    is_clock_request,
     is_employee_aggregate_request,
+    is_general_hr_request,
     is_operational_hr_request,
     local_contract_expiry_fallback_interval,
     local_employee_search_query,
@@ -156,6 +158,7 @@ class ApplicationScope:
 
 RequesterActorResolver = Callable[[PendingAction], Awaitable[DiscordActor]]
 TodayProvider = Callable[[], date]
+NowProvider = Callable[[], datetime]
 DicReconnectHandler = Callable[[], Awaitable[SessionStatus]]
 _MAX_INLINE_ASCII_CHUNKS = 10
 _MAX_WORKFORCE_PLAN_EMPLOYEES = 200
@@ -222,6 +225,7 @@ class BHApplicationCoordinator(InteractionCoordinator):
         requester_actor_resolver: RequesterActorResolver | None = None,
         language_profile: BotLanguageProfile | None = None,
         today_provider: TodayProvider | None = None,
+        now_provider: NowProvider | None = None,
         model_usage: ModelUsageService | None = None,
         model_provider: str = "unconfigured",
         model_name: str = "unconfigured",
@@ -249,6 +253,7 @@ class BHApplicationCoordinator(InteractionCoordinator):
         self.requester_actor_resolver = requester_actor_resolver
         self._presenter = SeniorHrPresenter(language_profile)
         self._today = today_provider or date.today
+        self._now = now_provider or (lambda: datetime.now(UTC))
         self._model_usage = model_usage
         self._model_provider = model_provider
         self._model_name = model_name
@@ -266,6 +271,20 @@ class BHApplicationCoordinator(InteractionCoordinator):
         correlation_id = str(uuid.uuid4())
         request_today = self._today()
         normalized_request = normalize_text(request, max_length=2_000, allow_newlines=True)
+        if is_clock_request(normalized_request):
+            now = self._now()
+            zone_name = now.tzname() or "ora locale"
+            result = InteractionResult(
+                title="Informazione",
+                description=(
+                    f"Sono le **{now.strftime('%H:%M')}** ({zone_name}). "
+                    "Sono qui: dimmi pure cosa vuoi verificare o gestire in ambito HR."
+                ),
+                correlation_id=correlation_id,
+                sensitivity=ResponseSensitivity.PUBLIC_AGGREGATE,
+                success=True,
+            )
+            return await self._with_request_usage(result, correlation_id)
         conversation_key = ConversationKey(actor.user_id, actor.guild_id, actor.channel_id)
         context_selection = self._conversation_context.selection(
             conversation_key, normalized_request
@@ -286,6 +305,24 @@ class BHApplicationCoordinator(InteractionCoordinator):
             )
         if is_capabilities_request(normalized_request):
             return await self.capabilities(actor)
+        # In channel mode every harmless, non-operational message is a conversation, not an
+        # employee lookup.  The bridge public responder handles greetings and general HR
+        # guidance; keeping this boundary before context selection also prevents a stale
+        # pending employee target from turning ordinary chat into a DIC clarification.
+        if (
+            self._model_provider == "bridge"
+            and not is_operational_hr_request(normalized_request)
+            and not is_general_hr_request(normalized_request)
+        ):
+            result = InteractionResult(
+                title="Conversazione HR",
+                description="",
+                correlation_id=correlation_id,
+                sensitivity=ResponseSensitivity.PUBLIC_AGGREGATE,
+                success=False,
+                public_hr_fallback=True,
+            )
+            return await self._with_request_usage(result, correlation_id)
         exposure_context = self._context(
             actor,
             "EMP-READ-001",
