@@ -852,6 +852,8 @@ class BHApplicationCoordinator(InteractionCoordinator):
             result = await self._prepare_write(actor, correlation_id, intent)
         else:
             result = await self._dispatch_read(actor, correlation_id, intent, scope)
+        if resolved_item is not None and result.success:
+            result = self._label_resolved_employee_result(result, resolved_item)
         if (
             intent.action_class is ActionClass.READ
             and intent.employee_id is not None
@@ -870,6 +872,28 @@ class BHApplicationCoordinator(InteractionCoordinator):
             {"provider": routed.metadata.provider},
         )
         return await self._with_request_usage(result, correlation_id)
+
+    @classmethod
+    def _label_resolved_employee_result(
+        cls,
+        result: InteractionResult,
+        employee: EmployeeListItem,
+    ) -> InteractionResult:
+        """Put the locally resolved real name in a trusted DIC result, never in the planner."""
+
+        display_name = cls._employee_display_name(employee)
+        employee_id = employee.employee_id
+        if not display_name or employee_id not in result.title:
+            return result
+        prefix, suffix = result.title.split(employee_id, 1)
+        prefix = prefix.rstrip(" —·")
+        if prefix.upper().endswith("ID"):
+            prefix = ""
+        title = f"{display_name} · ID {employee_id}"
+        if prefix:
+            title = f"{prefix} — {title}"
+        title = f"{title}{suffix}"
+        return replace(result, title=title)
 
     async def _execute_employee_hr_dossier(
         self,

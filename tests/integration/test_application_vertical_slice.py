@@ -2075,7 +2075,7 @@ async def test_bridge_planner_target_clarification_is_recovered_by_local_roster(
     assert router.exposed == frozenset({"EMP-RBAC-001"})
     assert router.request is not None and "Nora" not in router.request
     assert result.success
-    assert result.title == "Ruoli EMP-SYNTH-001"
+    assert result.title == "Ruoli — Nora Esempio · ID EMP-SYNTH-001"
 
 
 @pytest.mark.asyncio
@@ -2122,9 +2122,9 @@ async def test_colloquial_standard_reads_resolve_locally_without_model_routing()
         await adapter.close()
 
     assert router.calls == 0
-    assert time_access.title == "Timbratura EMP-SYNTH-001"
-    assert balance.title == "Bilancio EMP-SYNTH-001 — 2026"
-    assert documents.title == "Metadati documenti EMP-SYNTH-001"
+    assert time_access.title == "Timbratura — Nora Esempio · ID EMP-SYNTH-001"
+    assert balance.title == "Bilancio — Nora Esempio · ID EMP-SYNTH-001 — 2026"
+    assert documents.title == "Metadati documenti — Nora Esempio · ID EMP-SYNTH-001"
     assert profile.title == "Dossier HR completo — EMP-SYNTH-001"
     assert len(profile.fields) == 8
     assert profile.attachments[0].filename == "dossier_hr_EMP-SYNTH-001_2026.txt"
