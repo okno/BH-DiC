@@ -6,7 +6,13 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from bh_dic.config import AppSettings
-from bh_dic.dic.models import DocumentQuery, EmployeeFilter, EmployeeListQuery, SessionState
+from bh_dic.dic.models import (
+    DocumentQuery,
+    EmployeeFilter,
+    EmployeeListQuery,
+    NotificationListResult,
+    SessionState,
+)
 from bh_dic.runtime import build_runtime
 
 
@@ -63,6 +69,12 @@ async def run_live_read_coverage(settings: AppSettings) -> dict[str, object]:
             "records": len(seen),
             "complete": True,
         }
+        notifications = await check("notifications.feed", runtime.adapter.list_notifications)
+        if isinstance(notifications, NotificationListResult):
+            checks["notifications.feed"]["records"] = len(notifications.items)
+            checks["notifications.feed"]["complete"] = (
+                len(notifications.items) == notifications.total
+            )
         if not seen:
             checks["employee_specific"] = {"state": "NOT_AVAILABLE_IN_AUTHORIZED_TENANT"}
         else:

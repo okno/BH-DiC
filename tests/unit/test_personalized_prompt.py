@@ -85,7 +85,7 @@ def test_public_hr_prompt_is_stateless_closed_and_profile_derived() -> None:
     assert "Non possiedi memoria" in prompt
     assert "accesso a Dipendenti in Cloud" in prompt
     assert "non eseguire e non proporre tool, browser" in prompt
-    assert "usare /bh ask soltanto se la persona e autorizzata" in prompt
+    assert "serve una lettura DIC autorizzata nel canale HR" in prompt
     assert "altrimenti invita a contattare HR" in prompt
     assert "produce solo il testo" not in prompt
     assert "produci solo il testo" in prompt

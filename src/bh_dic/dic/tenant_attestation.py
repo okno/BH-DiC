@@ -8,10 +8,12 @@ from collections.abc import Callable
 from typing import Protocol, cast
 from urllib.parse import urlsplit
 
-from bh_dic.dic.errors import DicAuthorizationError
+from bh_dic.dic.errors import DicAuthenticationError, DicAuthorizationError
 
 TENANT_ENDPOINT_ORIGIN = "https://secure.dipendentincloud.it"
-TENANT_ENDPOINT_PATH = "/backend_apiV2/company/info"
+TENANT_BOOTSTRAP_ENDPOINT_PATH = "/backend_apiV2/bootstrap"
+TENANT_LEGACY_ENDPOINT_PATH = "/backend_apiV2/company/info"
+TENANT_ENDPOINT_PATHS = frozenset({TENANT_BOOTSTRAP_ENDPOINT_PATH, TENANT_LEGACY_ENDPOINT_PATH})
 MAX_TENANT_RESPONSE_BYTES = 64 * 1024
 
 
@@ -49,6 +51,13 @@ class InvalidJsonConstantError(ValueError):
     """Internal parse sentinel for non-RFC JSON numeric constants."""
 
 
+class TenantAttestationUnavailableError(DicAuthenticationError):
+    """The fixed tenant endpoint did not prove an authenticated session."""
+
+    def __init__(self) -> None:
+        super().__init__("authenticated DIC tenant response is unavailable")
+
+
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
@@ -62,9 +71,9 @@ def _reject_constant(_value: str) -> object:
     raise InvalidJsonConstantError("non-standard JSON constant")
 
 
-def _is_company_info_candidate(response: ResponseLike) -> bool:
+def _is_tenant_attestation_candidate(response: ResponseLike) -> bool:
     try:
-        return urlsplit(response.url).path == TENANT_ENDPOINT_PATH
+        return urlsplit(response.url).path in TENANT_ENDPOINT_PATHS
     except (TypeError, ValueError):
         return False
 
@@ -93,14 +102,23 @@ async def attest_tenant_response(
         )
     except (TypeError, ValueError):
         raise _authorization_failure("invalid endpoint metadata") from None
-    if not exact_origin or parsed.path != TENANT_ENDPOINT_PATH or parsed.query or parsed.fragment:
+    if (
+        not exact_origin
+        or parsed.path not in TENANT_ENDPOINT_PATHS
+        or parsed.query
+        or parsed.fragment
+    ):
         raise _authorization_failure("unexpected endpoint metadata")
     try:
         method = response.request.method
         status = response.status
     except Exception:
         raise _authorization_failure("response metadata unavailable") from None
-    if method != "GET" or status != 200:
+    if method != "GET":
+        raise _authorization_failure("unexpected response metadata")
+    if status in {401, 403}:
+        raise TenantAttestationUnavailableError
+    if status != 200:
         raise _authorization_failure("unexpected response metadata")
 
     try:
@@ -149,6 +167,10 @@ async def attest_tenant_response(
         company = data["company"]
         if not isinstance(company, dict):
             raise TypeError
+        if parsed.path == TENANT_BOOTSTRAP_ENDPOINT_PATH:
+            company = company["company"]
+            if not isinstance(company, dict):
+                raise TypeError
         observed_id = company["id"]
     except (KeyError, TypeError):
         raise _authorization_failure("required tenant field unavailable") from None
@@ -167,7 +189,7 @@ class TenantResponseCapture:
         self._closed = False
 
     def _on_response(self, response: ResponseLike) -> None:
-        if not self._closed and self._queue.empty() and _is_company_info_candidate(response):
+        if not self._closed and self._queue.empty() and _is_tenant_attestation_candidate(response):
             self._queue.put_nowait(response)
 
     def __enter__(self) -> TenantResponseCapture:
@@ -182,5 +204,5 @@ class TenantResponseCapture:
         try:
             response = await asyncio.wait_for(self._queue.get(), timeout=timeout_ms / 1000)
         except TimeoutError:
-            raise _authorization_failure("company response timed out") from None
+            raise TenantAttestationUnavailableError from None
         await attest_tenant_response(response, expected_tenant_id)

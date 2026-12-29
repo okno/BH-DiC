@@ -14,7 +14,7 @@ revisione esatta e non deve pubblicarne tenant, conteggi o stato runtime.
 | Contratti | risposta contratti | paginazione, ID dipendente e date validate |
 | Maturazioni | risposta maturazioni | paginazione e riferimenti counter bounded |
 | Bilanci | counters e attendance/balance | anno, mese, counter e limite righe |
-| Payroll | pagina payroll dipendente | ID, anno, mese, netto e metadati allegato tipizzati |
+| Payroll | pagina payroll dipendente e risposta `/backend_apiV2/payrolls` emessa dalla UI | ID, anno, mese, netto e metadati allegato tipizzati |
 | Documenti | pagina documenti | paginazione, categoria e metadati tipizzati |
 | Notifiche | top bar DIC | schema e paginazione bounded, stato letto/non letto tipizzato |
 
@@ -25,7 +25,9 @@ MIME, dimensione, paginazione e identità sono verificati per la singola superfi
 valido non equivale a un errore; non dimostra però che ogni dipendente possieda record nel modulo.
 
 Le interrogazioni collettive attraversano serialmente gli ID entro limiti espliciti e verificano
-che ogni record appartenga al target richiesto. I piani composti dichiarano i passi prima
+che ogni record appartenga al target richiesto. Questo include presenza mensile, massimo, minimo,
+media e classifica dei netti: senza un periodo esplicito viene scelto localmente l'ultimo cedolino
+con netto disponibile di ciascun dipendente entro una finestra temporale bounded. I piani composti dichiarano i passi prima
 dell'esecuzione e producono una risposta soltanto se l'evidenza del piano è completa. Un URL PDF
 firmato è temporaneo, non viene inviato al provider e non è persistito dal bot.
 

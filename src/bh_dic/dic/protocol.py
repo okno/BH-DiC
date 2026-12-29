@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import AbstractAsyncContextManager
 from typing import Protocol, runtime_checkable
 
 from pydantic import JsonValue
@@ -43,6 +44,8 @@ class DipendentiInCloudAdapter(Protocol):
     ) -> SessionStatus: ...
 
     async def session_status(self) -> SessionStatus: ...
+
+    def bulk_read_session(self) -> AbstractAsyncContextManager[None]: ...
 
     async def list_employees(self, query: EmployeeListQuery) -> EmployeeListResult: ...
 

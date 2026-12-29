@@ -10,6 +10,7 @@ from bh_dic.config import AppSettings
 from bh_dic.dic.models import (
     EmployeeListItem,
     EmployeeListResult,
+    NotificationListResult,
     SessionState,
     SessionStatus,
 )
@@ -52,6 +53,7 @@ async def test_live_read_gate_pages_all_employees_and_emits_only_counts(monkeypa
         get_balance=AsyncMock(return_value=object()),
         get_payroll_metadata=AsyncMock(return_value=()),
         get_document_metadata=AsyncMock(return_value=()),
+        list_notifications=AsyncMock(return_value=NotificationListResult(items=(), total=0)),
     )
     runtime = SimpleNamespace(adapter=adapter, close=AsyncMock())
     monkeypatch.setattr(coverage_module, "build_runtime", AsyncMock(return_value=runtime))
@@ -63,6 +65,11 @@ async def test_live_read_gate_pages_all_employees_and_emits_only_counts(monkeypa
     assert result["checks"]["employees.list"] == {  # type: ignore[index]
         "state": "LIVE_READ_VERIFIED",
         "records": 2,
+        "complete": True,
+    }
+    assert result["checks"]["notifications.feed"] == {  # type: ignore[index]
+        "state": "LIVE_READ_VERIFIED",
+        "records": 0,
         "complete": True,
     }
     serialized = str(result)

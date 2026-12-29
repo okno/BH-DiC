@@ -5,12 +5,71 @@ from datetime import date
 import pytest
 
 from bh_dic.hr_assistant import (
+    is_clock_request,
     is_general_hr_request,
     is_operational_hr_request,
     parse_local_operational_intent,
 )
 
 TODAY = date(2026, 8, 20)
+
+
+@pytest.mark.parametrize("message", ["che ore sono?", "Scusa, che ora è!", "mi dici l'ora?"])
+def test_clock_questions_are_not_dic_routing(message: str) -> None:
+    assert is_clock_request(message)
+    assert not is_operational_hr_request(message)
+    assert parse_local_operational_intent(message, today=TODAY) is None
+
+
+@pytest.mark.parametrize(
+    ("message", "target", "month"),
+    [
+        ("che stipendio ha Monica?", "Monica", 7),
+        ("che stipendio netto ha Monica a luglio?", "Monica", 7),
+        ("qual è la paga di Monica a giugno?", "Monica", 6),
+        ("Pawel quanto ha ricevuto a giugno?", "Pawel", 6),
+    ],
+)
+def test_natural_payroll_questions_are_local_and_keep_the_employee_target(
+    message: str, target: str, month: int
+) -> None:
+    parsed = parse_local_operational_intent(message, today=date(2026, 8, 20))
+
+    assert parsed is not None
+    assert parsed.envelope.function_id == "EMP-PAY-001"
+    assert parsed.target_query == target
+    assert parsed.envelope.parameters["month"] == month
+    assert is_operational_hr_request(message)
+
+
+def test_direct_pay_lookup_is_operational_even_when_planner_resolves_the_phrase() -> None:
+    message = "controlla la paga di Monica a giugno"
+    assert parse_local_operational_intent(message, today=TODAY) is None
+    assert is_operational_hr_request(message)
+
+
+def test_bare_resource_employee_reference_is_local() -> None:
+    parsed = parse_local_operational_intent("Permessi Nora Esempio", today=TODAY)
+
+    assert parsed is None
+    assert is_operational_hr_request("Permessi Nora Esempio")
+
+
+@pytest.mark.parametrize(
+    ("message", "function_id", "target"),
+    [
+        ("Quanti giorni di ferie ha Pawel?", "EMP-BAL-001", "Pawel"),
+        ("Qual è la situazione di Pawel?", "EMP-READ-002", "Pawel"),
+    ],
+)
+def test_natural_employee_resource_questions_keep_target_local(
+    message: str, function_id: str, target: str
+) -> None:
+    parsed = parse_local_operational_intent(message, today=TODAY)
+
+    assert parsed is not None
+    assert parsed.envelope.function_id == function_id
+    assert parsed.target_query == target
 
 
 @pytest.mark.parametrize(
@@ -44,6 +103,9 @@ TODAY = date(2026, 8, 20)
         ("genera excel contratti in scadenza il prossimo mese", "EMP-EXPORT-001"),
         ("quali dipendenti hanno una busta paga a luglio?", "EMP-PAY-002"),
         ("fammi la lista di chi ha il cedolino di dicembre 2025", "EMP-PAY-002"),
+        ("chi guadagna di più?", "EMP-PAY-002"),
+        ("chi ha lo stipendio netto più alto?", "EMP-PAY-002"),
+        ("fammi una classifica degli ultimi stipendi netti", "EMP-PAY-002"),
         ("qual è lo stipendio netto di Nora del mese di luglio?", "EMP-PAY-001"),
         ("Quanto ha preso Nora a giugno?", "EMP-PAY-001"),
         ("mostra il cedolino di Nora di giugno", "EMP-PAY-001"),
@@ -346,6 +408,42 @@ def test_colloquial_payroll_questions_keep_identity_local(message: str) -> None:
     assert parsed.target_query == "Nora"
     assert parsed.envelope.parameters == {"year": 2026, "month": 6, "include_net": True}
     assert is_operational_hr_request(message)
+
+
+@pytest.mark.parametrize(
+    ("message", "analysis", "limit"),
+    [
+        ("chi guadagna di più?", "maximum", 1),
+        ("chi ha lo stipendio netto più basso?", "minimum", 1),
+        ("fammi una classifica degli ultimi stipendi netti", "ranking", 10),
+        ("qual è la media degli stipendi netti?", "average", 1),
+        ("chi ha preso meno?", "minimum", 1),
+        ("chi ha ricevuto di più?", "maximum", 1),
+        ("chi è stato pagato di più?", "maximum", 1),
+        ("qual è il dipendente che prende di più?", "maximum", 1),
+        ("mostrami i 5 stipendi più alti", "ranking", 5),
+        ("chi ha guadagnato di più?", "maximum", 1),
+    ],
+)
+def test_collective_payroll_comparisons_never_ask_for_an_employee(
+    message: str,
+    analysis: str,
+    limit: int,
+) -> None:
+    parsed = parse_local_operational_intent(message, today=TODAY)
+
+    assert parsed is not None
+    assert parsed.envelope.function_id == "EMP-PAY-002"
+    assert parsed.target_query is None
+    assert parsed.envelope.employee_id is None
+    assert parsed.envelope.requires_clarification is False
+    assert parsed.envelope.parameters == {
+        "analysis": analysis,
+        "limit": limit,
+        "status": "all",
+        "include_net": True,
+        "latest_paid": True,
+    }
 
 
 @pytest.mark.parametrize(

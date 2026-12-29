@@ -72,6 +72,24 @@ class PayrollPresenceResult:
     employees: tuple[EmployeeListItem, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class PayrollComparisonRow:
+    """One locally joined employee/payroll fact; never sent to the planner."""
+
+    employee: EmployeeListItem
+    payroll: PayrollMetadata
+
+
+@dataclass(frozen=True, slots=True)
+class PayrollComparisonResult:
+    """Complete bounded workforce payroll scan with deterministic ordering."""
+
+    scanned: int
+    with_net: int
+    resource_reads: int
+    rows: tuple[PayrollComparisonRow, ...]
+
+
 class DicService:
     """Feature gates writes again immediately before deterministic execution.
 
@@ -437,6 +455,94 @@ class DicService:
             month=month,
             scanned=employees.total,
             employees=tuple(matches),
+        )
+
+    async def compare_payroll_nets(
+        self,
+        *,
+        employee_filter: EmployeeFilter = EmployeeFilter.ALL,
+        year: int | None = None,
+        month: int | None = None,
+        lookback_years: int = 3,
+    ) -> PayrollComparisonResult:
+        """Join each employee to one selected payroll and order by its live net amount.
+
+        A named month selects that exact period. Without a period, the most recent payroll
+        exposing a net value is selected from a bounded year window. The adapter remains the
+        only component that knows how to navigate DIC; this service only validates and joins
+        typed projections locally.
+        """
+
+        if (year is None) != (month is None):
+            raise DicValidationError("payroll comparison requires both month and year")
+        if year is not None and not 2000 <= year <= 2200:
+            raise DicValidationError("payroll year must be between 2000 and 2200")
+        if month is not None and not 1 <= month <= 12:
+            raise DicValidationError("payroll month must be between 1 and 12")
+        if not 1 <= lookback_years <= 5:
+            raise DicValidationError("payroll comparison lookback is outside the safe bound")
+
+        async with self.adapter.bulk_read_session():
+            employees = await self.list_all_employees(
+                EmployeeListQuery(employee_filter=employee_filter),
+                max_records=_PAYROLL_PRESENCE_MAX_EMPLOYEES,
+            )
+            current_year = self._clock().year
+            years = (
+                (year,)
+                if year is not None
+                else tuple(range(current_year, current_year - lookback_years, -1))
+            )
+            rows: list[PayrollComparisonRow] = []
+            resource_reads = 0
+            for employee in employees.items:
+                selected: PayrollMetadata | None = None
+                for candidate_year in years:
+                    records = await self.adapter.get_payroll_metadata(
+                        employee.employee_id,
+                        candidate_year,
+                    )
+                    resource_reads += 1
+                    for record in records:
+                        if (
+                            record.employee_id != employee.employee_id
+                            or record.year != candidate_year
+                        ):
+                            raise DicValidationError(
+                                "payroll metadata does not match the requested employee"
+                            )
+                    candidates = tuple(
+                        record
+                        for record in records
+                        if record.net_cents is not None
+                        and record.month is not None
+                        and (month is None or record.month == month)
+                    )
+                    if candidates:
+                        selected = max(
+                            candidates,
+                            key=lambda record: (
+                                record.year,
+                                record.month or 0,
+                                record.published_at or "",
+                                record.payroll_id,
+                            ),
+                        )
+                        break
+                if selected is not None:
+                    rows.append(PayrollComparisonRow(employee=employee, payroll=selected))
+
+        rows.sort(
+            key=lambda row: (
+                -(row.payroll.net_cents or 0),
+                row.employee.employee_id,
+            )
+        )
+        return PayrollComparisonResult(
+            scanned=employees.total,
+            with_net=len(rows),
+            resource_reads=resource_reads,
+            rows=tuple(rows),
         )
 
     async def get_document_metadata(

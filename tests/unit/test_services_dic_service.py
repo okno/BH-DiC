@@ -9,7 +9,7 @@ import pytest
 from bh_dic.approvals.models import ActionStatus, PendingAction
 from bh_dic.dic.errors import DicApprovalError, DicValidationError, DicWriteDisabledError
 from bh_dic.dic.mock import MockDicAdapter
-from bh_dic.dic.models import PayrollMetadata
+from bh_dic.dic.models import EmployeeListItem, EmployeeState, PayrollMetadata
 from bh_dic.policies.feature_flags import RuntimeFeatureFlags
 from bh_dic.services.dic_service import DicService
 
@@ -199,3 +199,97 @@ async def test_service_rejects_inconsistent_payroll_rows_before_rendering_result
 
     with pytest.raises(DicValidationError, match="does not match"):
         await service.find_employees_with_payroll(year=2026, month=7)
+
+
+@pytest.mark.asyncio
+async def test_service_compares_latest_payroll_nets_for_the_complete_roster() -> None:
+    adapter = MockDicAdapter()
+    adapter._items["EMP-SYNTH-002"] = EmployeeListItem(
+        employee_id="EMP-SYNTH-002",
+        display_name_redacted="B. E.",
+        employee_state=EmployeeState.ACTIVE,
+    )
+    adapter._items["EMP-SYNTH-003"] = EmployeeListItem(
+        employee_id="EMP-SYNTH-003",
+        display_name_redacted="C. E.",
+        employee_state=EmployeeState.ACTIVE,
+    )
+    adapter._payrolls["EMP-SYNTH-001"] = [
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-001",
+            employee_id="EMP-SYNTH-001",
+            year=2026,
+            month=6,
+            net_cents=180_000,
+        ),
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-002",
+            employee_id="EMP-SYNTH-001",
+            year=2026,
+            month=7,
+            net_cents=190_000,
+        ),
+    ]
+    adapter._payrolls["EMP-SYNTH-002"] = [
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-003",
+            employee_id="EMP-SYNTH-002",
+            year=2026,
+            month=7,
+            net_cents=240_000,
+        )
+    ]
+    adapter._payrolls["EMP-SYNTH-003"] = [
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-004",
+            employee_id="EMP-SYNTH-003",
+            year=2025,
+            month=12,
+            net_cents=210_000,
+        )
+    ]
+    service = DicService(
+        adapter,
+        RuntimeFeatureFlags(),
+        clock=lambda: datetime(2026, 8, 20, tzinfo=UTC),
+    )
+
+    result = await service.compare_payroll_nets()
+
+    assert result.scanned == 3
+    assert result.with_net == 3
+    assert [row.employee.employee_id for row in result.rows] == [
+        "EMP-SYNTH-002",
+        "EMP-SYNTH-003",
+        "EMP-SYNTH-001",
+    ]
+    assert [row.payroll.net_cents for row in result.rows] == [240_000, 210_000, 190_000]
+    assert result.resource_reads == 4
+
+
+@pytest.mark.asyncio
+async def test_service_payroll_comparison_can_select_one_exact_period() -> None:
+    adapter = MockDicAdapter()
+    adapter._payrolls["EMP-SYNTH-001"] = [
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-005",
+            employee_id="EMP-SYNTH-001",
+            year=2026,
+            month=6,
+            net_cents=170_000,
+        ),
+        PayrollMetadata(
+            payroll_id="PAY-SYNTH-006",
+            employee_id="EMP-SYNTH-001",
+            year=2026,
+            month=7,
+            net_cents=180_000,
+        ),
+    ]
+    service = DicService(adapter, RuntimeFeatureFlags())
+
+    result = await service.compare_payroll_nets(year=2026, month=6)
+
+    assert result.with_net == 1
+    assert result.rows[0].payroll.month == 6
+    assert result.rows[0].payroll.net_cents == 170_000

@@ -24,7 +24,12 @@ from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import SecretStr, ValidationError
 
-from bh_dic.dic.errors import DicAuthorizationError, DicConfigurationError, DicUiChangedError
+from bh_dic.dic.errors import (
+    DicAuthorizationError,
+    DicConfigurationError,
+    DicSessionExpiredError,
+    DicUiChangedError,
+)
 from bh_dic.dic.models import (
     AccountState,
     EmployeeFilter,
@@ -414,6 +419,8 @@ async def validate_employee_response_metadata(
         metadata_failed = True
     if metadata_failed:
         raise _failure("response metadata unavailable")
+    if method == "GET" and status in {401, 403}:
+        raise DicSessionExpiredError("DIC employee-list session is unavailable")
     if method != "GET" or status != 200:
         raise _failure("unexpected response metadata")
     if (

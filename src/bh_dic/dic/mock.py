@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from typing import cast
 
 from pydantic import JsonValue
@@ -289,6 +290,11 @@ class MockDicAdapter:
             state=SessionState.AUTHENTICATED if self._authenticated else SessionState.MISSING,
             account_hint_redacted="mock@example.invalid",
         )
+
+    @asynccontextmanager
+    async def bulk_read_session(self) -> AsyncIterator[None]:
+        self._require_open()
+        yield
 
     async def list_employees(self, query: EmployeeListQuery) -> EmployeeListResult:
         self._require_open()

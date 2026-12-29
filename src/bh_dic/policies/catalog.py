@@ -361,7 +361,7 @@ _SPECS = (
     ),
     _read(
         "EMP-PAY-002",
-        "Ricerca dipendenti con busta paga per mese",
+        "Analisi collettiva delle buste paga",
         PAYROLL_READ,
         sensitivity=Sensitivity.HIGH,
     ),

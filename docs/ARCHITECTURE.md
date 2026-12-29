@@ -15,8 +15,9 @@ first-party responses emitted by that UI after exact origin/path/query/schema ch
 list, contracts, maturations, payroll and documents have typed network projections. Each semantic
 browser operation owns an independent circuit breaker.
 
-`HRQueryPlan` is currently executable for single read functions and the verified compound
-contract-expiry/payroll-presence join. Unsupported plan shapes fail closed. Write flows continue
+`HRQueryPlan` is executable for single read functions and verified compound reads. Collective
+payroll analytics traverse the complete bounded roster serially, join each employee to an exact
+month or latest available net, and compute comparisons locally. Unsupported plan shapes fail closed. Write flows continue
 through the existing preview, confirmation, approval, idempotency and reconciliation state machine.
 
 Evidence and status are kept separate: discovered, implemented, contract-tested and live-verified

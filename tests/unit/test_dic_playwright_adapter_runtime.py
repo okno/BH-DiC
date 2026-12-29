@@ -14,7 +14,11 @@ import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import JsonValue, SecretStr
 
-from bh_dic.dic.auth import DicAuthOutcomeUnknownError, DicAuthStage
+from bh_dic.dic.auth import (
+    DicAuthOutcomeUnknownError,
+    DicAuthStage,
+    DicAuthUiChangedError,
+)
 from bh_dic.dic.catalog import MUTATING_FUNCTIONS
 from bh_dic.dic.errors import (
     DicAmbiguousWriteOutcomeError,
@@ -121,6 +125,9 @@ def _adapter(
     live_writes_enabled: bool = False,
     quarantine_root: Path | None = None,
     verified_session_callback: Callable[[], Awaitable[None]] | None = None,
+    read_attestation_ttl_seconds: float = 60.0,
+    read_attestation_max_operations: int = 32,
+    monotonic_clock: Callable[[], float] | None = None,
 ) -> tuple[PlaywrightDicAdapter, DirectCoordinator]:
     direct = coordinator or DirectCoordinator()
     adapter = PlaywrightDicAdapter(  # type: ignore[arg-type]
@@ -131,6 +138,9 @@ def _adapter(
         live_writes_enabled=live_writes_enabled,
         state_digest_key=b"s" * 32,
         verified_session_callback=verified_session_callback,
+        read_attestation_ttl_seconds=read_attestation_ttl_seconds,
+        read_attestation_max_operations=read_attestation_max_operations,
+        **({"monotonic_clock": monotonic_clock} if monotonic_clock is not None else {}),
     )
     return adapter, direct
 
@@ -181,29 +191,57 @@ async def test_health_authentication_and_close_are_fail_closed() -> None:
 
 
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "expected_reason"),
     [
-        DicUiChangedError("private-ui-drift-marker"),
-        DicCircuitOpenError("private-circuit-marker"),
-        TimeoutError("private-timeout-marker"),
+        (DicUiChangedError("private-ui-drift-marker"), "DIC_UI_CHANGED"),
+        (DicCircuitOpenError("private-circuit-marker"), "CIRCUIT_OPEN"),
+        (TimeoutError("private-timeout-marker"), "TIMEOUT"),
     ],
     ids=("ui-drift", "circuit-open", "timeout"),
 )
 @pytest.mark.asyncio
 async def test_health_reports_safe_degraded_status_for_expected_dic_failures(
     failure: Exception,
+    expected_reason: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     adapter, _ = _adapter()
     adapter._auth = _auth()
     adapter._auth.status = AsyncMock(side_effect=failure)
 
-    health = await adapter.health()
+    with caplog.at_level("WARNING", logger="bh_dic.browser.adapter"):
+        health = await adapter.health()
 
     assert health.ready is False
     assert health.authenticated is False
     assert health.browser_available is True
     assert health.detail == "browser ready; authenticated tenant is unavailable"
     assert "private" not in repr(health).casefold()
+    records = [record for record in caplog.records if record.message == "dic_health_probe_failed"]
+    assert len(records) == 1
+    assert records[0].reason == expected_reason
+    assert records[0].exception_type == type(failure).__name__
+    assert "private" not in caplog.text.casefold()
+
+
+@pytest.mark.asyncio
+async def test_health_logs_only_closed_auth_stage_metadata(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    adapter, _ = _adapter()
+    adapter._auth = _auth()
+    adapter._auth.status = AsyncMock(side_effect=DicAuthUiChangedError(DicAuthStage.SESSION_PROBE))
+
+    with caplog.at_level("WARNING", logger="bh_dic.browser.adapter"):
+        health = await adapter.health()
+
+    assert health.ready is False
+    record = next(
+        record for record in caplog.records if record.message == "dic_health_probe_failed"
+    )
+    assert record.reason == "AUTH_UI_CHANGED"
+    assert record.stage == "SESSION_PROBE"
+    assert record.exception_type == "DicAuthUiChangedError"
 
 
 @pytest.mark.asyncio
@@ -419,8 +457,66 @@ async def test_read_protocol_delegates_only_after_tenant_bound_authentication() 
     adapter._timestamps.read_enabled.assert_awaited_once()
 
     adapter._auth = _auth(SessionState.UNKNOWN)
+    assert (await adapter.session_status()).state is SessionState.UNKNOWN
     with pytest.raises(DicAuthenticationError, match="tenant-bound"):
         await adapter.list_employees(query)
+
+
+@pytest.mark.asyncio
+async def test_read_attestation_lease_is_bounded_by_operation_count_and_time() -> None:
+    now = [100.0]
+    adapter, _ = _adapter(
+        read_attestation_ttl_seconds=10,
+        read_attestation_max_operations=2,
+        monotonic_clock=lambda: now[0],
+    )
+    adapter._auth = _auth()
+    result = EmployeeListResult(items=(), page=1, page_size=25, total=0, has_next=False)
+    adapter._employees = SimpleNamespace(list=AsyncMock(return_value=result))
+
+    await adapter.list_employees(EmployeeListQuery())
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 1
+
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 2
+
+    now[0] += 11
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_read_attestation_lease_is_cleared_after_timeout() -> None:
+    adapter, _ = _adapter()
+    adapter._auth = _auth()
+    result = EmployeeListResult(items=(), page=1, page_size=25, total=0, has_next=False)
+    adapter._employees = SimpleNamespace(list=AsyncMock(return_value=result))
+
+    await adapter.list_employees(EmployeeListQuery())
+    adapter._employees.list = AsyncMock(side_effect=TimeoutError("synthetic timeout"))
+    with pytest.raises(TimeoutError):
+        await adapter.list_employees(EmployeeListQuery())
+
+    adapter._employees.list = AsyncMock(return_value=result)
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_bulk_read_session_reuses_one_attestation_and_clears_it_on_exit() -> None:
+    adapter, _ = _adapter(read_attestation_max_operations=1)
+    adapter._auth = _auth()
+    result = EmployeeListResult(items=(), page=1, page_size=25, total=0, has_next=False)
+    adapter._employees = SimpleNamespace(list=AsyncMock(return_value=result))
+
+    async with adapter.bulk_read_session():
+        for _ in range(40):
+            await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 1
+
+    await adapter.list_employees(EmployeeListQuery())
+    assert adapter._auth.status.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -461,7 +557,9 @@ async def test_verified_session_callback_runs_only_after_attested_success() -> N
 
 
 @pytest.mark.asyncio
-async def test_failed_read_never_notifies_verified_session_callback() -> None:
+async def test_failed_read_logs_closed_operation_and_never_notifies_verified_session_callback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     callback = AsyncMock()
     adapter, _ = _adapter(verified_session_callback=callback)
     adapter._auth = _auth()
@@ -469,10 +567,16 @@ async def test_failed_read_never_notifies_verified_session_callback() -> None:
         list=AsyncMock(side_effect=DicUiChangedError("private-read-failure"))
     )
 
-    with pytest.raises(DicUiChangedError, match="private-read-failure"):
-        await adapter.list_employees(EmployeeListQuery())
+    with caplog.at_level("WARNING", logger="bh_dic.browser.adapter"):
+        with pytest.raises(DicUiChangedError, match="private-read-failure"):
+            await adapter.list_employees(EmployeeListQuery())
 
     callback.assert_not_awaited()
+    record = next(record for record in caplog.records if record.message == "dic_read_failed")
+    assert record.event_type == "dic.read_failed"
+    assert record.operation == "employees.list"
+    assert record.exception_type == "DicUiChangedError"
+    assert "private-read-failure" not in caplog.text
 
 
 @pytest.mark.asyncio

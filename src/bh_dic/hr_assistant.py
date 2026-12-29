@@ -169,6 +169,36 @@ _COLLOQUIAL_PAY_REQUEST = re.compile(
     r"(?:prende|percepisce|riceve|guadagna|incassa))\b",
     re.IGNORECASE,
 )
+_DIRECT_STIPEND_PAY_REQUEST = re.compile(
+    r"(?i)\b(?:che|qual(?:e|\s+è)|quanto)\s+(?:stipendi?\w*|"
+    r"retribuzion\w*|pag[ae]|nett\w*)\b|"
+    r"\bqual\s+è\s+(?:il|lo|la|un|una)\s+(?:stipendi?\w*|"
+    r"retribuzion\w*|pag[ae]|nett\w*)\b"
+)
+_DIRECT_PAY_LOOKUP_REQUEST = re.compile(
+    r"(?i)\b(?:controlla|mostra|visualizza|verifica|recupera|dimmi|"
+    r"fammi\s+vedere)\s+(?:la\s+)?(?:paga|stipendi?\w*|"
+    r"retribuzion\w*|nett\w*)\b"
+)
+_PAYROLL_COMPARISON = re.compile(
+    r"(?ix)\b(?:"
+    r"(?:chi|qual(?:e)?|quanto)\b.{0,56}\b(?:guadagn\w*|pres[oa]|prend\w*|percep\w*|"
+    r"ricev\w*|incass\w*|pagat\w*|stipendi\w*|retribuzion\w*|nett\w*)"
+    r".{0,40}\b(?:pi[uù]|meno|maggior\w*|minor\w*|massim\w*|minim\w*|alt\w*|bass\w*)|"
+    r"(?:stipendi\w*|retribuzion\w*|nett\w*|bust[ae]\s+pag[ae]|cedolin\w*)"
+    r".{0,64}\b(?:pi[uù]\s+alt\w*|pi[uù]\s+bass\w*|maggior\w*|minor\w*|"
+    r"massim\w*|minim\w*|classifica|ranking|top|media|confront\w*|compar\w*)|"
+    r"(?:classifica|ranking|top|confront\w*|compar\w*|media)"
+    r".{0,64}\b(?:stipendi\w*|retribuzion\w*|nett\w*|bust[ae]\s+pag[ae]|cedolin\w*)"
+    r")\b"
+)
+_PAYROLL_COMPARISON_MINIMUM = re.compile(r"(?i)\b(?:meno|pi[uù]\s+bass\w*|minor\w*|minim\w*)\b")
+_PAYROLL_COMPARISON_AVERAGE = re.compile(r"(?i)\b(?:media|medio|media\s+netta)\b")
+_PAYROLL_COMPARISON_RANKING = re.compile(r"(?i)\b(?:classifica|ranking|top|graduatoria|ordin\w*)\b")
+_PAYROLL_COMPARISON_LIMIT = re.compile(
+    r"(?ix)\b(?:top\s*)?(?P<limit>[2-9]|1\d|2[0-5])\s+"
+    r"(?:stipendi\w*|retribuzion\w*|nett\w*|bust[ae]\s+pag[ae]|cedolin\w*)\b"
+)
 _COLLOQUIAL_PAY_TARGET = re.compile(
     r"(?is)\bquanto\s+(?:(?:ha|aveva)\s+(?:preso|percepito|ricevuto|guadagnato|"
     r"incassato)|(?:e|è)\s+stat[oa]\s+pagat[oa]|(?:hanno|abbiamo)\s+pagato|"
@@ -179,9 +209,30 @@ _COLLOQUIAL_PAY_TARGET = re.compile(
     r"(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|"
     r"agosto|settembre|ottobre|novembre|dicembre)\b|\s+(?:nel|del)\s+20\d{2}\b|[?!.]|$)"
 )
+_SUBJECT_FIRST_COLLOQUIAL_PAY_TARGET = re.compile(
+    r"(?is)^\s*(.+?)\s+quanto\s+(?:(?:ha|aveva)\s+"
+    r"(?:preso|percepito|ricevuto|guadagnato|incassato)|(?:prende|percepisce|riceve|"
+    r"guadagna|incassa))\s+(?:(?:di\s+)?nett[oa]\s+)?"
+    r"(?=a\s+(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|"
+    r"ottobre|novembre|dicembre)\b|nel\s+mese\s+di\s+|nel\s+20\d{2}\b|[?!.]|$)"
+    r"(?:.*?)(?=\s+(?:a|di|nel|per)\s+(?:mese\s+)?(?:di\s+)?(?:gennaio|febbraio|"
+    r"marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\b|"
+    r"\s+(?:nel|del)\s+20\d{2}\b|[?!.]|$)"
+)
+_DIRECT_STIPEND_PAY_TARGET = re.compile(
+    r"(?is)\b(?:che|qual(?:e|\s+è)|quanto)\s+(?:stipendi?\w*|"
+    r"retribuzion\w*|pag[ae]|nett\w*)\s+"
+    r"(?:(?:il|lo|la|un|una)\s+)?"
+    r"(?:(?:nett\w*|mensil\w*)\s+)?"
+    r"(?:ha|prende|percepisce|riceve|guadagna|incassa|corrisponde)\s+"
+    r"(?:il\s+dipendente\s+|la\s+dipendente\s+|il\s+|la\s+)?(.+?)"
+    r"(?=\s+(?:(?:a|di|nel|per)\s+(?:(?:mese\s+)?(?:di\s+)?)?)?"
+    r"(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|"
+    r"novembre|dicembre)\b|\s+(?:nel|del)\s+20\d{2}\b|[?!.]|$)"
+)
 _NET_PAY_TARGET = re.compile(
     r"(?is)\b(?:(?:stipendi\w*|retribuzion\w*)(?:\s+nett\w*)?|"
-    r"paga\s+nett\w*|nett\w*)\s+"
+    r"paga(?:\s+nett\w*)?|nett\w*)\s+"
     r"(?:(?:di|del|della|per)\s+)?(?:il\s+dipendente\s+|la\s+dipendente\s+)?"
     r"(.+?)(?=\s+(?:del\s+)?mese\b|\s+(?:a|di|per)\s+(?:gennaio|febbraio|marzo|aprile|"
     r"maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\b|[?!.]|$)"
@@ -259,7 +310,8 @@ _PROFILE_TARGET = re.compile(
 )
 _CONVERSATIONAL_PROFILE_TARGET = re.compile(
     r"(?is)^\s*(?:chi\s+(?:e|è)|parlami\s+(?:di|del|della)|"
-    r"cosa\s+sai\s+(?:di|su)|dimmi\s+qualcosa\s+(?:di|su))\s+"
+    r"cosa\s+sai\s+(?:di|su)|dimmi\s+qualcosa\s+(?:di|su)|"
+    r"qual(?:e|i)?\s+è\s+la\s+situazione\s+(?:di|del|della))\s+"
     r"(?:(?:il|la)\s+)?(?:dipend(?:ente|e|ete)\s+|employee\s+)?"
     r"(.+?)[?!.]*\s*$"
 )
@@ -281,6 +333,10 @@ _LEAVE_BALANCE_TARGET = re.compile(
     r"\b(?:rest\w*|residu\w*|maturat\w*|disponibil\w*)\b.{0,24}?"
     r"\b(?:a|di|per|da)\s+(.+?)(?=[?!.]|$)"
 )
+_LEAVE_BALANCE_SUBJECT_TARGET = re.compile(
+    r"(?is)\b(?:ferie|quant[ei]\s+giorni\s+(?:di\s+)?permess\w*)\s+"
+    r"(?:ha|hanno|restano|rimangono)\s+(.+?)(?=[?!.]|$)"
+)
 _LEAVE_BALANCE_SUMMARY_TARGET = re.compile(
     r"(?is)\b(?:sald[oi]|bilanc(?:io|i))(?:\s+20\d{2})?\b.{0,48}?"
     r"\b(?:ferie|permess\w*)?\b.{0,24}?\b(?:di|per|da)\s+(.+?)(?=[?!.]|$)"
@@ -295,6 +351,12 @@ _TIME_SUBJECT_TARGET = re.compile(
     r"(.+?)\s+(?:pu[oò]\s+timbr(?:a|are)|(?:è|e)\s+abilitat[oa]\s+all[ae]\s+"
     r"timbratur\w*)\b"
 )
+_CLOCK_REQUEST = re.compile(
+    r"(?i)^\s*(?:(?:scusa|per\s+favore)[,;:]?\s+)?"
+    r"(?:che\s+ore\s+sono|che\s+ora\s+(?:è|e)|"
+    r"qual(?:\s+è|\s+e)\s+l['\u2019]?ora|"
+    r"mi\s+(?:dici|dice)\s+l['\u2019]?ora)\s*[?!.]*\s*$"
+)
 _CONTRACT_SUBJECT_TARGET = re.compile(
     r"(?is)\b(?:che|qual[ei]?)\s+contratt[oi]\s+(?:ha|hanno)\s+(.+?)(?=[?!.]|$)"
 )
@@ -303,13 +365,19 @@ _MATURATION_SUBJECT_TARGET = re.compile(
     r"\brate[oi]\s+maturat[ei]\s+(?:di|da|per)\s+(.+?)(?=[?!.]|$))"
 )
 _PAYROLL_DOCUMENT_TARGET = re.compile(
-    r"(?is)\b(?:bust[ae](?:\s+pag[ae])?|cedolin[oi])\s+"
+    r"(?is)\b(?:bust[ae](?:\s+pag[ae])?|cedolin[oi]|pag[ae]|stipendi?\w*|"
+    r"retribuzion\w*)\s+"
     r"(?:(?:pi[uù]\s+recente|pi[uù]\s+nuov[oa]|ultim[oa])\s+)?"
     r"(?:(?:di|del|della|per)\s+)?"
     r"(?:il\s+dipendente\s+|la\s+dipendente\s+|dipendente\s+)?"
     r"(.+?)(?=\s+(?:(?:a|di|nel|per)\s+(?:(?:mese\s+)?(?:di\s+)?)?)?"
     r"(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|"
     r"novembre|dicembre)\b|\s+(?:nel|del)\s+20\d{2}\b|[?!.]|$)"
+)
+_BARE_RESOURCE_TARGET = re.compile(
+    r"(?is)^\s*(?:document\w*|ruol\w*|permess\w*|contratt\w*|"
+    r"timbratur\w*|maturazion\w*|rate[oi])\s+"
+    r"(?:(?:di|del|della|per|a)\s+)?(.+?)[?!.]*\s*$"
 )
 _GENERIC_TARGET_WORDS = frozenset(
     {
@@ -327,6 +395,11 @@ _RESOURCE_READ_ACTION = re.compile(
     r"chi|che|cosa|apri\w*|verifica\w*|riporta\w*|dammi|cerca\w*|esporta\w*|"
     r"trova\w*|fammi\s+vedere)\b",
     re.IGNORECASE,
+)
+_CASUAL_CHAT_REQUEST = re.compile(
+    r"(?i)^\s*(?:(?:ehi|hey|ciao|salve|buongiorno|buonasera|buonanotte|grazie|"
+    r"grazie mille|ok|okay|perfetto|va bene|come stai|come va|tutto bene)[,;:.!?]*"
+    r"(?:\s+(?:bot|assistente|team|a tutti))?)\s*$"
 )
 _MONTH_NUMBER_BY_NAME = {
     "gennaio": 1,
@@ -362,7 +435,7 @@ _STATUS_TARGET = re.compile(
 _MOTIVATION = re.compile(r"(?is)\b(?:motivo|motivazione)\s*[:=-]\s*(.{3,500})$")
 _GENERAL_HR_TOPIC = re.compile(
     r"\b(?:hr|risorse\s+umane|ferie|permess\w*|assen\w*|malattia|maternit[aà]|paternit[aà]|"
-    r"contratt\w*|ccnl|busta\s+paga|cedolin\w*|stipendi\w*|retribuz\w*|"
+    r"contratt\w*|ccnl|busta\s+paga|paga|cedolin\w*|stipendi\w*|retribuz\w*|"
     r"dipend(?:ent\w*|e|ete)|employee\w*|collaborator\w*|personale|staff|lavorator\w*|"
     r"timbratur\w*|presenz\w*|maturazion\w*|colloqui\w*|feedback|onboarding|offboarding|"
     r"smart\s+working)\b",
@@ -431,8 +504,15 @@ _CANONICAL_TERM_GROUPS: dict[str, frozenset[str]] = {
     "maturations": frozenset("maturazione maturazioni ratei".split()),
     "payroll": frozenset(
         "paga paghe payroll payrolls busta buste cedolino cedolini stipendio stipendi "
-        "retribuzione retribuzioni netto netti".split()
+        "retribuzione retribuzioni netto netti guadagna guadagnano".split()
     ),
+    "payroll_comparison": frozenset(
+        "confronta confronto compara comparazione classifica ranking graduatoria top".split()
+    ),
+    "maximum_value": frozenset("massimo massima maggiore maggior più alto alta".split()),
+    "minimum_value": frozenset("minimo minima minore meno basso bassa".split()),
+    "average_value": frozenset("media medio average".split()),
+    "latest_record": frozenset("ultimo ultima recenti recente".split()),
     "time_access": frozenset("time timbratura timbrature presenze timestamp timestamps".split()),
     "access_roles": frozenset("accesso permessi role roles ruolo".split()),
     "notifications": frozenset("notifica notifiche notification notifications".split()),
@@ -463,6 +543,11 @@ def _canonical_router_terms() -> dict[str, str]:
 
 
 _ROUTER_CANONICAL_TERMS = _canonical_router_terms()
+_ROUTER_PROJECTED_TOKENS = frozenset(_CANONICAL_TERM_GROUPS) | {
+    "[TERM_REDACTED]",
+    "[LOCAL_SEARCH_REDACTED]",
+    _ROUTER_EMPLOYEE_PLACEHOLDER,
+}
 _CONTRACT_EXPIRY_REQUIRED_TERMS = frozenset({"employment_contract", "contract_deadline"})
 _CONTRACT_EXPIRY_ALLOWED_TERMS = frozenset(
     {
@@ -529,6 +614,18 @@ def is_general_hr_request(request: str) -> bool:
     return _GENERAL_HR_TOPIC.search(request) is not None
 
 
+def is_clock_request(request: str) -> bool:
+    """Recognize a harmless clock question before it can enter DIC routing."""
+
+    return _CLOCK_REQUEST.fullmatch(request.strip()) is not None
+
+
+def is_casual_chat_request(request: str) -> bool:
+    """Return whether a message is obvious small talk that needs no planner call."""
+
+    return _CASUAL_CHAT_REQUEST.fullmatch(request.strip()) is not None
+
+
 def is_operational_hr_request(request: str) -> bool:
     """Recognize requests that should enter the authorized DIC coordinator."""
 
@@ -551,11 +648,15 @@ def is_operational_hr_request(request: str) -> bool:
         return True
     if is_payroll_presence_request(request):
         return True
+    if is_payroll_comparison_request(request):
+        return True
     if _PAYROLL_TERM.search(request) is not None:
         return True
     if (
         _NET_PAY_REQUEST.search(request) is not None
         or _COLLOQUIAL_PAY_REQUEST.search(request) is not None
+        or _DIRECT_STIPEND_PAY_REQUEST.search(request) is not None
+        or _DIRECT_PAY_LOOKUP_REQUEST.search(request) is not None
     ):
         return True
     if _NOTIFICATION_TERM.search(request) is not None:
@@ -570,6 +671,7 @@ def is_operational_hr_request(request: str) -> bool:
         pattern.search(request) is not None
         for pattern in (
             _LEAVE_BALANCE_TARGET,
+            _LEAVE_BALANCE_SUBJECT_TARGET,
             _ROLE_SUBJECT_TARGET,
             _TIME_SUBJECT_TARGET,
             _RESOURCE_FOR_TARGET,
@@ -577,6 +679,10 @@ def is_operational_hr_request(request: str) -> bool:
             _CONTRACT_SUBJECT_TARGET,
             _MATURATION_SUBJECT_TARGET,
         )
+    ):
+        return True
+    if _BARE_RESOURCE_TARGET.search(request) is not None and any(
+        pattern.search(request) is not None for pattern, _, _ in _LOCAL_RESOURCE_TERMS
     ):
         return True
     if (
@@ -597,6 +703,47 @@ def is_operational_hr_request(request: str) -> bool:
         _OPERATIONAL_HR_OBJECT.search(request) is not None
         and _OPERATIONAL_HR_ACTION.search(request) is not None
     )
+
+
+def is_payroll_comparison_request(request: str) -> bool:
+    """Recognize bounded workforce payroll analytics without requiring a person target."""
+
+    return _PAYROLL_COMPARISON.search(request) is not None
+
+
+def payroll_comparison_parameters(request: str, *, today: date) -> dict[str, object]:
+    """Derive closed comparison semantics locally; identities never reach the planner."""
+
+    if not is_payroll_comparison_request(request):
+        raise HrRequestInputError("request is not a payroll comparison")
+    explicit_limit = _PAYROLL_COMPARISON_LIMIT.search(request)
+    if _PAYROLL_COMPARISON_AVERAGE.search(request) is not None:
+        analysis = "average"
+        limit = 1
+    elif _PAYROLL_COMPARISON_MINIMUM.search(request) is not None:
+        analysis = "minimum"
+        limit = 1
+    elif _PAYROLL_COMPARISON_RANKING.search(request) is not None:
+        analysis = "ranking"
+        limit = 10
+    elif explicit_limit is not None:
+        analysis = "ranking"
+        limit = int(explicit_limit.group("limit"))
+    else:
+        analysis = "maximum"
+        limit = 1
+    period = local_payroll_presence_period(request, today=today)
+    parameters: dict[str, object] = {
+        "analysis": analysis,
+        "limit": limit,
+        "status": _requested_status(request),
+        "include_net": True,
+    }
+    if period is None:
+        parameters["latest_paid"] = True
+    else:
+        parameters["year"], parameters["month"] = period
+    return parameters
 
 
 def _requested_status(request: str) -> Literal["active", "inactive", "all"]:
@@ -673,6 +820,7 @@ def _resource_target(request: str) -> str | None:
         _PROFILE_TARGET,
         _CONVERSATIONAL_PROFILE_TARGET,
         _LEAVE_BALANCE_TARGET,
+        _LEAVE_BALANCE_SUBJECT_TARGET,
         _LEAVE_BALANCE_SUMMARY_TARGET,
         _ROLE_SUBJECT_TARGET,
         _TIME_SUBJECT_TARGET,
@@ -892,8 +1040,19 @@ def parse_local_operational_intent(
             target_query=target_query,
         )
 
+    if is_payroll_comparison_request(text):
+        return LocalOperationalIntent(
+            _local_envelope(
+                "EMP-PAY-002",
+                action_class=ActionClass.READ,
+                sensitivity=Sensitivity.HIGH,
+                parameters=payroll_comparison_parameters(text, today=today),
+            )
+        )
+
     colloquial_pay = _COLLOQUIAL_PAY_REQUEST.search(text) is not None
-    if _NET_PAY_REQUEST.search(text) is not None or colloquial_pay:
+    direct_stipend_pay = _DIRECT_STIPEND_PAY_REQUEST.search(text) is not None
+    if _NET_PAY_REQUEST.search(text) is not None or colloquial_pay or direct_stipend_pay:
         employee_id, _ = _status_target(text)
         latest_paid = (
             re.search(
@@ -910,13 +1069,25 @@ def parse_local_operational_intent(
                 _LATEST_PAY_TARGET.search(text)
                 if latest_paid
                 else (
-                    _COLLOQUIAL_PAY_TARGET.search(text)
+                    (
+                        _SUBJECT_FIRST_COLLOQUIAL_PAY_TARGET.search(text)
+                        or _COLLOQUIAL_PAY_TARGET.search(text)
+                    )
                     if colloquial_pay
-                    else _NET_PAY_TARGET.search(text)
+                    else (
+                        (_DIRECT_STIPEND_PAY_TARGET.search(text) or _NET_PAY_TARGET.search(text))
+                        if direct_stipend_pay
+                        else _NET_PAY_TARGET.search(text)
+                    )
                 )
             )
             if target is not None:
                 candidate = " ".join(target.group(1).strip(" .,:;!?\"'").split())
+                candidate = re.sub(
+                    r"(?i)^(?:a|di|nel|del|della|per)\s+",
+                    "",
+                    candidate,
+                ).strip()
                 if (
                     candidate
                     and len(candidate) <= 128
@@ -934,7 +1105,8 @@ def parse_local_operational_intent(
             "include_net": True,
         }
         if not latest_paid:
-            assert period is not None
+            if period is None:
+                raise RuntimeError("payroll period normalization failed")
             payroll_parameters = {
                 "year": period[0],
                 "month": period[1],
@@ -1035,6 +1207,10 @@ def parse_local_operational_intent(
         for pattern, function_id, sensitivity in _LOCAL_RESOURCE_TERMS
         if pattern.search(text) is not None
     ]
+    if _LEAVE_BALANCE_SUBJECT_TARGET.search(text) is not None and not any(
+        function_id == "EMP-BAL-001" for function_id, _ in resource_matches
+    ):
+        resource_matches.append(("EMP-BAL-001", Sensitivity.HIGH))
     if (
         _LEAVE_BALANCE_TARGET.search(text) is not None
         or _LEAVE_BALANCE_SUMMARY_TARGET.search(text) is not None
@@ -1192,6 +1368,20 @@ def minimize_hr_router_request(request: str) -> tuple[str, str | None]:
     return " ".join(projected), explicit_employee_id
 
 
+def is_minimized_hr_router_request(request: str) -> bool:
+    """Prove that a planner request contains only canonical, identity-free tokens."""
+
+    tokens = request.split()
+    return (
+        bool(tokens)
+        and len(request) <= 4_000
+        and all(
+            token in _ROUTER_PROJECTED_TOKENS or _ISO_DATE_TOKEN.fullmatch(token) is not None
+            for token in tokens
+        )
+    )
+
+
 def local_employee_search_query(request: str) -> str | None:
     """Extract a bounded search value that stays local to the DIC browser boundary."""
 
@@ -1301,10 +1491,13 @@ def normalize_hr_intent(intent: IntentEnvelope, request: str, *, today: date) ->
             updates["date_from"], updates["date_to"] = interval
 
     if intent.function_id == "EMP-PAY-002":
-        period = local_payroll_presence_period(request, today=today)
-        if period is not None:
-            year, month = period
-            updates["parameters"] = {"year": year, "month": month}
+        if is_payroll_comparison_request(request):
+            updates["parameters"] = payroll_comparison_parameters(request, today=today)
+        else:
+            period = local_payroll_presence_period(request, today=today)
+            if period is not None:
+                year, month = period
+                updates["parameters"] = {"year": year, "month": month}
 
     if intent.function_id == "EMP-PAY-001" and not any(
         key in intent.parameters for key in ("year", "month", "latest_paid")
@@ -1399,6 +1592,57 @@ class SeniorHrPresenter:
             )
         return "Il team dell'hotel", description
 
+    def payroll_comparison(
+        self,
+        *,
+        analysis: Literal["maximum", "minimum", "ranking", "average"],
+        scanned: int,
+        with_net: int,
+        year: int | None,
+        month: int | None,
+    ) -> tuple[str, str]:
+        """Present a complete local payroll comparison in a natural HR voice."""
+
+        period = (
+            f"{month:02d}/{year}"
+            if month is not None and year is not None
+            else "l'ultimo cedolino netto disponibile per ciascun dipendente"
+        )
+        if self.profile is not None and self.profile.language == "en":
+            label = {
+                "maximum": "Highest net payroll",
+                "minimum": "Lowest net payroll",
+                "ranking": "Net payroll ranking",
+                "average": "Average net payroll",
+            }[analysis]
+            return (
+                label,
+                f"I checked {period} for the complete authorized roster: "
+                f"{with_net} comparable payrolls across {scanned} employees.",
+            )
+        label = {
+            "maximum": "Netto più alto",
+            "minimum": "Netto più basso",
+            "ranking": "Classifica degli ultimi netti",
+            "average": "Media degli ultimi netti",
+        }[analysis]
+        lead = (
+            "Certo — "
+            if self.profile is None or self.profile.tone in {"friendly", "empathetic"}
+            else ""
+        )
+        description = (
+            f"{lead}ho controllato {period} direttamente su Dipendenti in Cloud per "
+            f"l'intero elenco autorizzato: **{with_net} cedolini confrontabili su "
+            f"{scanned} dipendenti analizzati**."
+        )
+        if self.profile is not None and self.profile.verbosity == "detailed":
+            description += (
+                " Il confronto usa il netto esposto dalla risposta payroll verificata; "
+                "i record senza un netto disponibile non entrano nel calcolo."
+            )
+        return label, description
+
     def operational_status(self, operational: bool) -> tuple[str, str]:
         if self.profile is None:
             return "Stato BH-DiC", "Stato operativo redatto."
@@ -1469,10 +1713,13 @@ __all__ = [
     "HrRequestInputError",
     "SeniorHrPresenter",
     "is_employee_aggregate_request",
+    "is_minimized_hr_router_request",
+    "is_payroll_comparison_request",
     "is_payroll_presence_request",
     "local_contract_expiry_fallback_interval",
     "local_employee_search_query",
     "local_payroll_presence_period",
     "minimize_hr_router_request",
     "normalize_hr_intent",
+    "payroll_comparison_parameters",
 ]
